@@ -43,10 +43,12 @@ Render puede suspender servicios según el plan seleccionado. Para evitar interr
 ## 4. Publicar la SPA en GitHub Pages
 
 1. En el repositorio, ve a **Settings → Pages** y elige **GitHub Actions** como fuente.
-2. En **Settings → Secrets and variables → Actions → Variables**, crea:
+2. En **Settings → Secrets and variables → Actions → Variables → Repository variables**, crea o actualiza:
    - `VITE_API_BASE_URL`: `https://<servicio>.onrender.com/api`.
    - `VITE_RENDER_BASE_URL`: `https://<servicio>.onrender.com`.
-   - Opcional: `VITE_BASE_PATH`, normalmente `/nombre-repositorio/`. Para un repositorio `usuario.github.io`, usa `/`.
+   - Opcional: `VITE_BASE_PATH`, normalmente `/nombre-repositorio/` (por ejemplo, `/deali/`). No es una URL completa. Si la omites, el workflow calcula la ruta a partir del nombre del repositorio.
+
+   Usa variables de repositorio: el job que compila el frontend no está asociado al Environment `github-pages`, así que no recibe variables definidas solo dentro de ese Environment. Ese Environment sí se usa en el job de publicación y puede conservar su regla de protección. No dupliques las mismas `VITE_*` en ambos niveles.
 3. En la rama `main`, el workflow `pages.yml` instala dependencias bloqueadas por `package-lock.json`, compila TypeScript/Vite y despliega `frontend/dist`.
 4. Añade el origen base de Pages a `CORS_ALLOWED_ORIGINS` en Render, sin la ruta del repositorio. Vuelve a desplegar Render tras cambiar las variables.
 
@@ -56,14 +58,14 @@ Las variables `VITE_*` quedan incorporadas en JavaScript público: solo deben co
 
 El workflow `scrape.yml` programa dos eventos UTC (06:00 y 07:00) y ejecuta la corrida solo cuando la hora de `America/Santiago` es 03:00. Esto compensa los cambios de horario de Chile; `workflow_dispatch` permite probarlo manualmente sin esperar a la madrugada.
 
-En **Settings → Secrets and variables → Actions → Secrets**, añade:
+En **Settings → Secrets and variables → Actions → Secrets → Repository secrets**, añade:
 
 - `DATABASE_URL`
 - `DJANGO_SECRET_KEY`
 - `UPSTASH_REDIS_REST_URL`
 - `UPSTASH_REDIS_REST_TOKEN`
 
-Los valores deben corresponder al mismo entorno que Render. El workflow instala Chromium, ejecuta ambos spiders y conserva el artefacto JSONL por siete días. Una detección de bloqueo queda registrada en `scrape_logs`; el portal consulta avisos recientes cada 30 segundos y mantiene la bitácora disponible. No se implementa una cola de intervención.
+Los valores deben corresponder al mismo entorno que Render. Usa secretos de repositorio, no secretos asociados a un Environment, porque el job de scraping no declara ninguno. El workflow comprueba primero la hora de Chile con Python estándar, luego instala Chromium solo cuando corresponde ejecutar, corre ambos spiders y conserva el artefacto JSONL por siete días. Una detección de bloqueo queda registrada en `scrape_logs`; el portal consulta avisos recientes cada 30 segundos y mantiene la bitácora disponible. No se implementa una cola de intervención.
 
 Comprueba también que las políticas del sitio permitan el scraping y mantén la concurrencia y pausas configuradas en los spiders.
 

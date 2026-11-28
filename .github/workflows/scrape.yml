@@ -32,7 +32,18 @@ jobs:
           cache: pip
       - name: Check Chile local scraping window
         id: local_window
-        run: python manage.py check_scrape_window
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          due = datetime.now(ZoneInfo("America/Santiago")).hour == 3
+          value = str(due).lower()
+          print(f"should_run={value}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"should_run={value}\n")
+          PY
       - name: Install backend dependencies
         if: github.event_name != 'schedule' || steps.local_window.outputs.should_run == 'true'
         run: |
