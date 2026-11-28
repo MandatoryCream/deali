@@ -2,7 +2,7 @@ services:
   - type: web
     name: deali-api
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --no-input
     startCommand: python manage.py migrate --noinput && gunicorn DealiMain.wsgi:application
     healthCheckPath: /api/health/
