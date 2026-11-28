@@ -216,6 +216,87 @@ class DealiApiTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/manage/login/", response["Location"])
 
+    @override_settings(DEALI_ADMIN_SETUP_TOKEN="one-time-secret-for-test")
+    def test_admin_setup_creates_superuser_and_starts_admin_session_once(self):
+        browser = Client()
+        setup_page = browser.get("/manage/setup/")
+        self.assertEqual(setup_page.status_code, 200)
+        self.assertIn("no-store", setup_page["Cache-Control"])
+
+        response = browser.post(
+            "/manage/setup/",
+            {
+                "email": "first-admin@example.com",
+                "password": "Long-Password-942!",
+                "confirm_password": "Long-Password-942!",
+                "setup_token": "one-time-secret-for-test",
+            },
+        )
+
+        self.assertRedirects(response, "/manage/")
+        admin = User.objects.get(email="first-admin@example.com")
+        self.assertTrue(admin.is_staff)
+        self.assertTrue(admin.is_superuser)
+        self.assertEqual(browser.get("/manage/").status_code, 200)
+        self.assertEqual(browser.get("/manage/setup/").status_code, 404)
+
+        collaborator = User.objects.create_user(
+            "collaborator@example.com",
+            "Long-Password-942!",
+        )
+        response = browser.post(
+            f"/manage/users/{collaborator.id}/",
+            {"action": "toggle-admin"},
+        )
+
+        self.assertRedirects(response, "/manage/users/")
+        collaborator.refresh_from_db()
+        self.assertTrue(collaborator.is_staff)
+        self.assertFalse(collaborator.is_superuser)
+
+    @override_settings(DEALI_ADMIN_SETUP_TOKEN="one-time-secret-for-test")
+    def test_admin_setup_can_promote_an_existing_registered_account(self):
+        account = User.objects.create_user(
+            "existing-admin@example.com",
+            "Old-Password-942!",
+        )
+        response = Client().post(
+            "/manage/setup/",
+            {
+                "email": account.email,
+                "password": "Long-Password-942!",
+                "confirm_password": "Long-Password-942!",
+                "setup_token": "one-time-secret-for-test",
+            },
+        )
+
+        self.assertRedirects(response, "/manage/")
+        account.refresh_from_db()
+        self.assertTrue(account.is_staff)
+        self.assertTrue(account.is_superuser)
+        self.assertTrue(account.check_password("Long-Password-942!"))
+
+    @override_settings(DEALI_ADMIN_SETUP_TOKEN="one-time-secret-for-test")
+    def test_admin_setup_rejects_wrong_token_without_creating_account(self):
+        response = Client().post(
+            "/manage/setup/",
+            {
+                "email": "attacker@example.com",
+                "password": "Long-Password-942!",
+                "confirm_password": "Long-Password-942!",
+                "setup_token": "wrong-token",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(email="attacker@example.com").exists())
+
+    @override_settings(DEALI_ADMIN_SETUP_TOKEN="")
+    def test_admin_setup_is_unavailable_without_bootstrap_token(self):
+        response = Client().get("/manage/setup/")
+
+        self.assertEqual(response.status_code, 404)
+
     def test_scrape_alert_is_only_visible_to_staff_and_recent_blocks(self):
         browser = Client()
         staff_user = User.objects.create_user(

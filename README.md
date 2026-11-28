@@ -36,6 +36,8 @@ npm run dev
 
 Completa `.env.team` para configurar Django y `.env.local` para el frontend. Sin `DATABASE_URL`, el entorno local usa SQLite; no se requiere Supabase ni Upstash para ejecutar las pruebas unitarias. El frontend local usa el proxy `/api` configurado en Vite.
 
+Para probar el alta inicial de administración local, configura temporalmente `DEALI_ADMIN_SETUP_TOKEN` en `.env.team`, abre `/manage/setup/` y crea el primer superusuario. El flujo se cierra al completar la configuración.
+
 ## Pruebas y verificaciones
 
 ```powershell

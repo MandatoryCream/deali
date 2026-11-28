@@ -1,16 +1,22 @@
 import logging
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import login
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.http import HttpResponseForbidden, JsonResponse
+from django.db import transaction
+from django.http import Http404, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.utils.crypto import constant_time_compare
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST
 
 from api.cache import invalidate_catalog_cache
 from api.forms import (
+    AdminSetupForm,
     ProductAdminForm,
     RegistrationForm,
     SiteSettingForm,
@@ -35,6 +41,65 @@ def staff_login(request):
         authentication_form=StaffAuthenticationForm,
         redirect_authenticated_user=False,
     )(request)
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def admin_setup(request):
+    if not settings.DEALI_ADMIN_SETUP_TOKEN:
+        raise Http404
+
+    if (
+        SiteSetting.objects.filter(pk=1, admin_bootstrap_complete=True).exists()
+        or User.objects.filter(is_superuser=True).exists()
+    ):
+        raise Http404
+
+    form = AdminSetupForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        if not constant_time_compare(
+            form.cleaned_data["setup_token"],
+            settings.DEALI_ADMIN_SETUP_TOKEN,
+        ):
+            form.add_error("setup_token", "El token de configuración no es válido.")
+            logger.warning("Initial administrator setup rejected; invalid token.")
+        else:
+            with transaction.atomic():
+                SiteSetting.objects.get_or_create(pk=1)
+                site_setting = SiteSetting.objects.select_for_update().get(pk=1)
+                if (
+                    site_setting.admin_bootstrap_complete
+                    or User.objects.filter(is_superuser=True).exists()
+                ):
+                    raise Http404
+
+                user, _ = User.objects.get_or_create(
+                    email=form.cleaned_data["email"]
+                )
+                user.set_password(form.cleaned_data["password"])
+                user.is_active = True
+                user.is_staff = True
+                user.is_superuser = True
+                user.save(
+                    update_fields=[
+                        "password",
+                        "is_active",
+                        "is_staff",
+                        "is_superuser",
+                    ]
+                )
+                site_setting.admin_bootstrap_complete = True
+                site_setting.save(update_fields=["admin_bootstrap_complete"])
+
+            login(request, user)
+            logger.info("Initial administrator account configured.")
+            messages.success(
+                request,
+                "La cuenta administradora está lista. Ya puedes gestionar Deali.",
+            )
+            return redirect("manage-dashboard")
+
+    return render(request, "api/admin_setup.html", {"form": form})
 
 
 def account_register(request):

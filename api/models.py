@@ -204,6 +204,7 @@ class ScrapeLog(models.Model):
 class SiteSetting(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     minimum_discount = models.PositiveSmallIntegerField(default=40)
+    admin_bootstrap_complete = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

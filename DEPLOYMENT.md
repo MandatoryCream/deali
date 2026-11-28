@@ -3,9 +3,10 @@
 ## 1. Preparar Supabase PostgreSQL
 
 1. Crea un proyecto Supabase y guarda las credenciales nuevas en el gestor privado del equipo.
-2. En **Connect**, copia la URI de PostgreSQL del **Session pooler** si el entorno de Render no puede usar la conexión directa IPv6. Conserva el usuario, puerto y nombre de base que entrega Supabase; codifica caracteres especiales de la contraseña como URL encoding.
-3. Usa esa URI como `DATABASE_URL`. En producción Django exige SSL (`sslmode=require`); no publiques la URI en Git, frontend, tickets o logs.
-4. Despliega Render una primera vez para que `migrate` cree las tablas. Después, abre **SQL Editor**, ejecuta el contenido de `supabase/policies.sql` y confirma que no se haya configurado ninguna clave Supabase en la SPA. Todo acceso de la aplicación a los datos pasa por Django.
+2. En **Connect**, copia la URI de PostgreSQL del **Session pooler** si el entorno de Render no puede usar la conexión directa IPv6. Conserva el usuario, puerto y nombre de base que entrega Supabase; codifica caracteres reservados de usuario/contraseña como URL encoding.
+3. Usa esa URI de PostgreSQL como `DATABASE_URL`. Las claves API de Supabase (publishable/anon o secret/service role) no son contraseñas PostgreSQL y no sirven como `DATABASE_URL`; la clave service role además omite RLS cuando se usa por API REST.
+4. En producción Django exige SSL (`sslmode=require`); no publiques la URI en Git, frontend, tickets o logs. Si PostgreSQL responde `password authentication failed`, restablece la contraseña de base de datos en Supabase y genera una URI nueva en **Connect**; no reutilices una clave API.
+5. Despliega Render una primera vez para que `migrate` cree las tablas. Después, abre **SQL Editor**, ejecuta el contenido de `supabase/policies.sql` y confirma que no se haya configurado ninguna clave Supabase en la SPA. Todo acceso de la aplicación a los datos pasa por Django.
 
 El usuario/rol que Render utiliza para Django debe ser el propietario de las tablas o tener permisos de migración. No uses el pooler en modo transaction si causa incompatibilidad con la conexión persistente de Django.
 
@@ -19,7 +20,7 @@ Redis es una caché, no el origen de verdad. Si no está disponible, la API cons
 
 ## 3. Publicar Django/DRF en Render
 
-1. Sube el directorio `Deali` a un repositorio Git y crea un **Blueprint** de Render desde `render.yaml`.
+1. Conecta en Render el repositorio Git que contiene `render.yaml` en su raíz y crea un **Blueprint** desde ese archivo.
 2. Configura los valores marcados `sync: false` en el panel de Render:
    - `DATABASE_URL`: URI de Supabase PostgreSQL.
    - `DJANGO_ALLOWED_HOSTS`: dominio del servicio, por ejemplo `deali-api.onrender.com` (sin `https://`).
@@ -29,10 +30,13 @@ Redis es una caché, no el origen de verdad. Si no está disponible, la API cons
    - `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
    - `GITHUB_TOKEN`: token fine-grained del repositorio con permiso **Actions: Read and write**, para que el panel de Render pueda despachar el workflow.
    - `GITHUB_REPOSITORY`: `propietario/repositorio`.
+   - `DEALI_ADMIN_SETUP_TOKEN`: token temporal aleatorio para crear al primer superusuario sin Shell.
 3. `DJANGO_SECRET_KEY` se genera desde el blueprint. Mantén `DJANGO_DEBUG=False`.
 4. El comando de inicio aplica migraciones y levanta Gunicorn. Comprueba `https://<servicio>.onrender.com/api/health/`.
-5. En la consola Shell de Render crea el primer administrador con `python manage.py createsuperuser`.
-6. Inicia sesión en `https://<servicio>.onrender.com/manage/login/`. El panel permite gestionar ofertas, usuarios, configuración y bitácoras. Solo usuarios staff pueden acceder; el rol de administrador se reserva al superusuario.
+5. Genera un token temporal en tu propio equipo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`. En **Environment** de Render añade `DEALI_ADMIN_SETUP_TOKEN` con ese valor y guarda los cambios para desplegar.
+6. Abre `https://<servicio>.onrender.com/manage/setup/`. Ingresa el correo y la contraseña que tendrá el primer superusuario, y el token temporal. Al completar el formulario, iniciarás sesión en el panel automáticamente. El token no es la contraseña de la cuenta.
+7. Elimina `DEALI_ADMIN_SETUP_TOKEN` del Environment de Render y guarda los cambios. La base de datos también marca el bootstrap como completado y cierra la página de configuración permanentemente.
+8. Para incorporar colaboradores, cada uno debe crear primero una cuenta en `https://<servicio>.onrender.com/cuenta/registro/`. Luego el superusuario abre **Usuarios** en el panel y elige **Hacer admin**. Los colaboradores tendrán permisos staff para el panel, pero no podrán administrar roles; solo el superusuario puede hacerlo.
 
 Render puede suspender servicios según el plan seleccionado. Para evitar interrupciones nocturnas, usa un plan que mantenga activo el servicio.
 

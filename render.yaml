@@ -29,6 +29,8 @@ services:
         sync: false
       - key: GITHUB_TOKEN
         sync: false
+      - key: DEALI_ADMIN_SETUP_TOKEN
+        sync: false
       - key: GITHUB_REPOSITORY
         sync: false
       - key: GITHUB_WORKFLOW_ID

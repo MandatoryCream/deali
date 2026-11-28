@@ -44,6 +44,38 @@ class RegistrationForm(forms.Form):
         return cleaned
 
 
+class AdminSetupForm(forms.Form):
+    email = forms.EmailField(label="Correo electrónico", max_length=254)
+    password = forms.CharField(
+        label="Contraseña",
+        widget=forms.PasswordInput,
+        min_length=8,
+    )
+    confirm_password = forms.CharField(
+        label="Repite tu contraseña",
+        widget=forms.PasswordInput,
+    )
+    setup_token = forms.CharField(
+        label="Token temporal de configuración",
+        widget=forms.PasswordInput,
+    )
+
+    def clean_email(self):
+        return self.cleaned_data["email"].strip().lower()
+
+    def clean(self):
+        cleaned = super().clean()
+        password = cleaned.get("password")
+        if password and password != cleaned.get("confirm_password"):
+            self.add_error("confirm_password", "Las contraseñas no coinciden.")
+        if password and cleaned.get("email"):
+            try:
+                validate_password(password, user=User(email=cleaned["email"]))
+            except ValidationError as exc:
+                self.add_error("password", exc)
+        return cleaned
+
+
 class ProductAdminForm(forms.ModelForm):
     class Meta:
         model = Product

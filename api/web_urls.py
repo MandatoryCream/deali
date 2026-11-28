@@ -13,6 +13,7 @@ urlpatterns = [
     path("cuenta/", web_views.account_home, name="account-home"),
     path("cuenta/favoritos/<uuid:product_id>/", web_views.account_favorite, name="account-favorite"),
     path("cuenta/salir/", auth_views.LogoutView.as_view(), name="account-logout"),
+    path("manage/setup/", web_views.admin_setup, name="manage-admin-setup"),
     path("manage/login/", web_views.staff_login, name="manage-login"),
     path("manage/logout/", auth_views.LogoutView.as_view(), name="manage-logout"),
     path("manage/", web_views.dashboard, name="manage-dashboard"),
