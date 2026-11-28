@@ -1,0 +1,20 @@
+{% extends "api/base.html" %}
+{% block title %}Configuración | Deali{% endblock %}
+{% block heading %}Configuración del catálogo{% endblock %}
+{% block content %}
+  <section class="panel-card settings-card">
+    <div class="setting-icon" aria-hidden="true">%</div>
+    <span class="eyebrow">REGLA DE PUBLICACIÓN</span>
+    <h2>Descuento mínimo</h2>
+    <p class="muted">Solo se mostrarán ofertas que alcancen este porcentaje o lo superen. El rango permitido es 40 % a 50 %.</p>
+    <form method="post" class="stack-form">
+      {% csrf_token %}
+      <div class="form-field">
+        <label for="{{ form.minimum_discount.id_for_label }}">Umbral mínimo (%)</label>
+        {{ form.minimum_discount }}
+        {% if form.minimum_discount.errors %}<span class="field-error">{{ form.minimum_discount.errors|join:", " }}</span>{% endif %}
+      </div>
+      <button class="button button-primary" type="submit">Guardar configuración</button>
+    </form>
+  </section>
+{% endblock %}

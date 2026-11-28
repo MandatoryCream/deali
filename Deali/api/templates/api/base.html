@@ -1,0 +1,88 @@
+{% load static %}
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>{% block title %}Panel Deali{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'api/admin.css' %}">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="{% url 'manage-dashboard' %}">
+          <span class="brand-mark" aria-hidden="true">D</span>
+          <span>Deali<small>Panel de gestión</small></span>
+        </a>
+        <nav class="side-nav" aria-label="Administración">
+          <a href="{% url 'manage-dashboard' %}">Resumen</a>
+          <a href="{% url 'manage-offers' %}">Ofertas</a>
+          <a href="{% url 'manage-users' %}">Usuarios</a>
+          <a href="{% url 'manage-settings' %}">Configuración</a>
+          <a href="{% url 'manage-scrapes' %}">Scrapers y bitácoras</a>
+        </nav>
+        <div class="sidebar-bottom">
+          <span class="signed-in">Sesión: {{ request.user.email }}</span>
+          <form method="post" action="{% url 'manage-logout' %}">
+            {% csrf_token %}
+            <button class="nav-logout" type="submit">Cerrar sesión</button>
+          </form>
+        </div>
+      </aside>
+      <main class="main-content">
+        <header class="topbar">
+          <div>
+            <span class="eyebrow">ADMINISTRACIÓN</span>
+            <h1>{% block heading %}Panel Deali{% endblock %}</h1>
+          </div>
+          <a class="public-link" href="{{ frontend_url|default:'#' }}" target="_blank" rel="noopener noreferrer">Ver catálogo ↗</a>
+        </header>
+        {% if messages %}
+          <section class="messages" aria-live="polite">
+            {% for message in messages %}
+              <p class="message message-{{ message.tags }}">{{ message }}</p>
+            {% endfor %}
+          </section>
+        {% endif %}
+        {% if user.is_authenticated and user.is_staff %}
+          <section class="live-alert" id="scrape-alert" role="status" aria-live="polite" hidden>
+            <span class="alert-icon" aria-hidden="true">!</span>
+            <div><strong>Un spider reportó un bloqueo</strong><p id="scrape-alert-detail"></p></div>
+            <a class="button button-light" href="{% url 'manage-scrapes' %}">Ver bitácora</a>
+          </section>
+        {% endif %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+    {% if user.is_authenticated and user.is_staff %}
+      <script>
+        (() => {
+          const alertBox = document.getElementById("scrape-alert");
+          const detail = document.getElementById("scrape-alert-detail");
+          const alertUrl = "{% url 'manage-scrape-alerts' %}";
+          async function refreshScrapeAlert() {
+            try {
+              const response = await fetch(alertUrl, { headers: { Accept: "application/json" } });
+              if (!response.ok) {
+                console.error("No se pudo consultar la alerta de scraping.", response.status);
+                return;
+              }
+              const result = await response.json();
+              if (!result.blocked) {
+                alertBox.hidden = true;
+                return;
+              }
+              detail.textContent = `${result.store} · ${result.detail}`;
+              alertBox.hidden = false;
+            } catch (error) {
+              console.error("No se pudo consultar la alerta de scraping.", error);
+            }
+          }
+          refreshScrapeAlert();
+          window.setInterval(refreshScrapeAlert, 30000);
+        })();
+      </script>
+    {% endif %}
+  </body>
+</html>

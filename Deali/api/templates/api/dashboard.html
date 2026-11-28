@@ -1,0 +1,46 @@
+{% extends "api/base.html" %}
+{% block title %}Resumen | Deali{% endblock %}
+{% block heading %}Resumen general{% endblock %}
+{% block content %}
+  {% if has_blocked_logs %}
+    <section class="alert-banner" role="status">
+      <span class="alert-icon" aria-hidden="true">!</span>
+      <div>
+        <strong>Un spider reportó un bloqueo</strong>
+        <p>Revisa la bitácora para ver la tienda y el diagnóstico de la corrida.</p>
+      </div>
+      <a class="button button-light" href="{% url 'manage-scrapes' %}">Ver bitácoras</a>
+    </section>
+  {% endif %}
+  <section class="stat-grid" aria-label="Indicadores">
+    <article class="stat-card"><span>Ofertas publicadas</span><strong>{{ product_count }}</strong><small>Jumbo y Líder</small></article>
+    <article class="stat-card"><span>Cuentas activas</span><strong>{{ user_count }}</strong><small>Usuarios registrados</small></article>
+    <article class="stat-card"><span>Tiendas habilitadas</span><strong>{{ store_count }}</strong><small>Fuentes del catálogo</small></article>
+  </section>
+  <section class="panel-card">
+    <div class="section-heading">
+      <div><span class="eyebrow">OPERACIÓN</span><h2>Últimas corridas</h2></div>
+      <a class="text-link" href="{% url 'manage-scrapes' %}">Ver bitácora completa</a>
+    </div>
+    {% if latest_logs %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Supermercado</th><th>Fecha</th><th>Resultado</th><th>Productos</th><th>Guardados</th></tr></thead>
+          <tbody>
+            {% for log in latest_logs %}
+              <tr>
+                <td>{{ log.store.name }}</td>
+                <td>{{ log.execution_date|date:"d/m/Y H:i" }}</td>
+                <td><span class="status status-{{ log.status|lower }}">{{ log.get_status_display }}</span>{% if log.blocked %}<span class="status status-blocked">Bloqueo</span>{% endif %}</td>
+                <td>{{ log.items_found }}</td><td>{{ log.items_saved }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state"><span class="empty-icon">↻</span><strong>Aún no hay corridas</strong><p>Cuando se ejecute el primer scraping, verás sus resultados aquí.</p></div>
+    {% endif %}
+  </section>
+  <p class="legal-note">Deali es informativo: precios y disponibilidad deben confirmarse en el supermercado.</p>
+{% endblock %}

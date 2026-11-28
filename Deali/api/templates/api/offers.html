@@ -1,0 +1,38 @@
+{% extends "api/base.html" %}
+{% block title %}Ofertas | Deali{% endblock %}
+{% block heading %}Administrar ofertas{% endblock %}
+{% block content %}
+  <section class="panel-card">
+    <form class="toolbar" method="get">
+      <label class="sr-only" for="offer-search">Buscar producto</label>
+      <input id="offer-search" type="search" name="q" value="{{ query }}" placeholder="Buscar por nombre">
+      <label class="sr-only" for="store-filter">Filtrar supermercado</label>
+      <select id="store-filter" name="store">
+        <option value="">Todos los supermercados</option>
+        <option value="jumbo" {% if selected_store == "jumbo" %}selected{% endif %}>Jumbo</option>
+        <option value="lider" {% if selected_store == "lider" %}selected{% endif %}>Líder</option>
+      </select>
+      <button class="button button-primary" type="submit">Filtrar</button>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Producto</th><th>Tienda</th><th>Precio</th><th>Descuento</th><th>Estado</th><th></th></tr></thead>
+        <tbody>
+          {% for offer in offers %}
+            <tr>
+              <td><strong>{{ offer.name }}</strong><small class="table-sub">{{ offer.category }} · Actualizado {{ offer.last_updated|date:"d/m/Y H:i" }}</small></td>
+              <td>{{ offer.store.name }}</td>
+              <td>${{ offer.offer_price }}</td>
+              <td><span class="discount-pill">{{ offer.discount_percentage }}% OFF</span></td>
+              <td><span class="status {% if offer.is_active %}status-success{% else %}status-failed{% endif %}">{% if offer.is_active %}Visible{% else %}Oculta{% endif %}</span></td>
+              <td><a class="button button-small button-outline" href="{% url 'manage-offer-edit' offer.id %}">Editar</a></td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6"><div class="empty-state"><strong>No encontramos ofertas</strong><p>Prueba con otro término o filtro.</p></div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="table-caption">Se muestran hasta 100 resultados por búsqueda.</p>
+  </section>
+{% endblock %}

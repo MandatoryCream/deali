@@ -1,0 +1,13 @@
+Django>=5.2,<5.3
+argon2-cffi>=23.1,<26
+djangorestframework>=3.16,<4
+dj-database-url>=2.3,<4
+psycopg[binary]>=3.2,<4
+django-cors-headers>=4.7,<5
+whitenoise>=6.9,<7
+gunicorn>=23,<24
+httpx>=0.28,<1
+python-dotenv>=1.1,<2
+Scrapy>=2.13,<3
+scrapy-playwright>=0.0.44,<1
+playwright>=1.54,<2

@@ -1,0 +1,30 @@
+{% load static %}
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ingresar | Deali</title>
+    <link rel="stylesheet" href="{% static 'api/admin.css' %}">
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <a class="brand login-brand" href="{{ frontend_url|default:'/' }}">
+        <span class="brand-mark" aria-hidden="true">D</span><span>Deali<small>Tu ahorro, en un solo lugar</small></span>
+      </a>
+      <h1>Ingresa a tu cuenta</h1>
+      <p class="muted">Guarda las ofertas que quieras revisar después.</p>
+      {% if form.errors %}<p class="message message-error" role="alert">Correo o contraseña incorrectos.</p>{% endif %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <label for="{{ form.username.id_for_label }}">Correo electrónico</label>
+        {{ form.username }}
+        <label for="{{ form.password.id_for_label }}">Contraseña</label>
+        {{ form.password }}
+        <button class="button button-primary full-width" type="submit">Ingresar</button>
+      </form>
+      <p class="login-footnote">¿Aún no tienes cuenta? <a href="{% url 'account-register' %}">Regístrate gratis</a></p>
+    </main>
+  </body>
+</html>

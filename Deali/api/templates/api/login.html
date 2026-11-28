@@ -1,0 +1,33 @@
+{% load static %}
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ingresar | Deali</title>
+    <link rel="stylesheet" href="{% static 'api/admin.css' %}">
+  </head>
+  <body class="login-page">
+    <main class="login-card">
+      <a class="brand login-brand" href="/">
+        <span class="brand-mark" aria-hidden="true">D</span>
+        <span>Deali<small>Gestión de la plataforma</small></span>
+      </a>
+      <h1>Qué bueno verte</h1>
+      <p class="muted">Ingresa con tu cuenta administradora para continuar.</p>
+      {% if form.errors %}
+        <p class="message message-error" role="alert">No pudimos iniciar sesión con esos datos. Verifica tu correo, contraseña y permisos.</p>
+      {% endif %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <label for="{{ form.username.id_for_label }}">Correo electrónico</label>
+        {{ form.username }}
+        <label for="{{ form.password.id_for_label }}">Contraseña</label>
+        {{ form.password }}
+        <button class="button button-primary full-width" type="submit">Ingresar al panel</button>
+      </form>
+      <p class="login-footnote">El catálogo público no requiere iniciar sesión.</p>
+    </main>
+  </body>
+</html>

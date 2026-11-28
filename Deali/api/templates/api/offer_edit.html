@@ -1,0 +1,20 @@
+{% extends "api/base.html" %}
+{% block title %}Editar oferta | Deali{% endblock %}
+{% block heading %}Editar oferta{% endblock %}
+{% block content %}
+  <section class="panel-card form-card">
+    <div class="form-intro"><span class="discount-pill">{{ product.store.name }}</span><p>Revisa los datos de esta oferta. El enlace original se mantiene sin cambios.</p></div>
+    <form method="post" class="stack-form">
+      {% csrf_token %}
+      {{ form.non_field_errors }}
+      {% for field in form %}
+        <div class="form-field">
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.errors %}<span class="field-error">{{ field.errors|join:", " }}</span>{% endif %}
+        </div>
+      {% endfor %}
+      <div class="form-actions"><a class="button button-outline" href="{% url 'manage-offers' %}">Cancelar</a><button class="button button-primary" type="submit">Guardar cambios</button></div>
+    </form>
+  </section>
+{% endblock %}

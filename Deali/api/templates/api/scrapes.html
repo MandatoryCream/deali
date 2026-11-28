@@ -1,0 +1,30 @@
+{% extends "api/base.html" %}
+{% block title %}Scrapers | Deali{% endblock %}
+{% block heading %}Scrapers y bitácoras{% endblock %}
+{% block content %}
+  <section class="panel-card run-card">
+    <div><span class="eyebrow">ACTUALIZACIÓN DEL CATÁLOGO</span><h2>Ejecutar scraping ahora</h2><p class="muted">La solicitud se enviará a GitHub Actions. La página no ejecuta el scraping dentro de la petición web.</p></div>
+    <form method="post" action="{% url 'manage-scrape-run' %}">{% csrf_token %}<button class="button button-primary" type="submit">Iniciar ejecución manual</button></form>
+  </section>
+  <section class="panel-card">
+    <div class="section-heading"><div><span class="eyebrow">REGISTRO OPERACIONAL</span><h2>Corridas recientes</h2></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tienda</th><th>Fecha</th><th>Resultado</th><th>Encontrados</th><th>Guardados</th><th>Duración</th></tr></thead>
+        <tbody>
+          {% for log in logs %}
+            <tr>
+              <td>{{ log.store.name }}</td>
+              <td>{{ log.execution_date|date:"d/m/Y H:i" }}</td>
+              <td><span class="status status-{{ log.status|lower }}">{{ log.get_status_display }}</span>{% if log.blocked %}<span class="status status-blocked">Bloqueo</span>{% endif %}</td>
+              <td>{{ log.items_found }}</td><td>{{ log.items_saved }}</td><td>{{ log.duration_seconds }} s</td>
+            </tr>
+            {% if log.error_trace %}<tr class="diagnostic-row"><td colspan="6"><strong>Diagnóstico:</strong> {{ log.error_trace|truncatechars:350 }}</td></tr>{% endif %}
+          {% empty %}
+            <tr><td colspan="6"><div class="empty-state"><strong>Aún no hay corridas registradas</strong><p>El historial aparecerá cuando termine el primer scraping.</p></div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endblock %}

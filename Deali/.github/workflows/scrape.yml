@@ -1,0 +1,52 @@
+name: Daily supermarket scraping
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deali-daily-scraping
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DJANGO_DEBUG: "False"
+      DJANGO_SECRET_KEY: ${{ secrets.DJANGO_SECRET_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+      DEALI_SCRAPE_ARTIFACT_DIR: .scrape-output
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Check Chile local scraping window
+        id: local_window
+        run: python manage.py check_scrape_window
+      - name: Install backend dependencies
+        if: github.event_name != 'schedule' || steps.local_window.outputs.should_run == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Run Jumbo and Líder spiders
+        if: github.event_name != 'schedule' || steps.local_window.outputs.should_run == 'true'
+        run: python manage.py run_scrapers --stores jumbo,lider
+      - name: Upload consolidated scraping artifact
+        if: always() && (github.event_name != 'schedule' || steps.local_window.outputs.should_run == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: deali-scrape-${{ github.run_id }}
+          path: .scrape-output/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7

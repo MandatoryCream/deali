@@ -1,0 +1,199 @@
+import json
+import logging
+import os
+from urllib.parse import urlparse
+
+import scrapy
+from scrapy.exceptions import CloseSpider
+
+from api.catalog import allowed_hosts
+from scrapers.items import RawOffer
+from scrapers.normalization import canonical_product_url, parse_clp
+
+logger = logging.getLogger(__name__)
+BLOCKED_STATUS_CODES = {403, 429}
+BLOCKED_MARKERS = (
+    "verify you are human",
+    "access denied",
+    "captcha",
+    "unusual traffic",
+    "robot check",
+)
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else [value]
+
+
+def _product_nodes(value):
+    if isinstance(value, list):
+        for entry in value:
+            yield from _product_nodes(entry)
+    elif isinstance(value, dict):
+        types = _as_list(value.get("@type", []))
+        if any(str(item).casefold() == "product" for item in types):
+            yield value
+        for key in ("@graph", "itemListElement"):
+            if key in value:
+                yield from _product_nodes(value[key])
+
+
+def _price_candidates(product, offers):
+    normal_values = []
+    for spec in _as_list(product.get("priceSpecification", [])):
+        if isinstance(spec, dict):
+            price_type = str(spec.get("priceType", "")).casefold()
+            if "list" in price_type or "regular" in price_type:
+                normal_values.append(spec.get("price"))
+    for spec in _as_list(offers.get("priceSpecification", [])):
+        if isinstance(spec, dict):
+            price_type = str(spec.get("priceType", "")).casefold()
+            if "list" in price_type or "regular" in price_type:
+                normal_values.append(spec.get("price"))
+    normal_values.extend(
+        [product.get("listPrice"), product.get("regularPrice"), offers.get("highPrice")]
+    )
+    normal = next((parse_clp(value) for value in normal_values if parse_clp(value)), None)
+    offer = parse_clp(offers.get("lowPrice") or offers.get("price"))
+    return normal, offer
+
+
+def extract_jsonld_products(response, store_slug):
+    for script in response.css('script[type="application/ld+json"]::text').getall():
+        try:
+            payload = json.loads(script)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        for product in _product_nodes(payload):
+            offers = product.get("offers", {})
+            if isinstance(offers, list):
+                offers = offers[0] if offers else {}
+            if not isinstance(offers, dict):
+                continue
+            name = str(product.get("name") or "").strip()
+            normal, offer = _price_candidates(product, offers)
+            raw_url = product.get("url") or offers.get("url") or response.url
+            product_url = canonical_product_url(response.urljoin(str(raw_url)), store_slug)
+            image = product.get("image")
+            if isinstance(image, list):
+                image = image[0] if image else None
+            if isinstance(image, dict):
+                image = image.get("url")
+            image_url = response.urljoin(str(image)) if image else None
+            category = product.get("category") or ""
+            if name and product_url and normal and offer is not None:
+                yield {
+                    "name": name,
+                    "normal_price": normal,
+                    "offer_price": offer,
+                    "product_url": product_url,
+                    "image_url": image_url,
+                    "category": str(category),
+                }
+
+
+class BaseStoreSpider(scrapy.Spider):
+    store_slug = ""
+    listing_url = ""
+    allowed_domains = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.seen_urls = set()
+        self.scheduled_urls = set()
+        self.errors = []
+        self.blocked = False
+        self.max_products = int(os.getenv("DEALI_SCRAPE_MAX_PRODUCTS", "400"))
+
+    async def start(self):
+        yield scrapy.Request(
+            self.listing_url,
+            callback=self.parse,
+            errback=self.request_failed,
+            meta={"playwright": True},
+            dont_filter=True,
+        )
+
+    def parse(self, response):
+        block_reason = self._blocking_reason(response)
+        if block_reason:
+            self._mark_blocked(block_reason)
+            raise CloseSpider("store blocked the crawler")
+
+        emitted = 0
+        for data in extract_jsonld_products(response, self.store_slug):
+            self.seen_urls.add(data["product_url"])
+            yield self._item(data)
+            emitted += 1
+        if len(self.seen_urls) >= self.max_products:
+            return
+
+        for href in response.css("a::attr(href)").getall():
+            product_url = canonical_product_url(response.urljoin(href), self.store_slug)
+            if (
+                not product_url
+                or product_url in self.seen_urls
+                or product_url in self.scheduled_urls
+                or len(self.scheduled_urls) >= self.max_products
+                or not self._looks_like_product(product_url)
+            ):
+                continue
+            self.scheduled_urls.add(product_url)
+            yield scrapy.Request(
+                product_url,
+                callback=self.parse_product,
+                errback=self.request_failed,
+                meta={"playwright": True},
+            )
+
+    def parse_product(self, response):
+        block_reason = self._blocking_reason(response)
+        if block_reason:
+            self._mark_blocked(block_reason)
+            raise CloseSpider("store blocked the crawler")
+        for data in extract_jsonld_products(response, self.store_slug):
+            if data["product_url"] in self.seen_urls:
+                continue
+            self.seen_urls.add(data["product_url"])
+            yield self._item(data)
+
+    def request_failed(self, failure):
+        response = getattr(failure.value, "response", None)
+        status_code = getattr(response, "status", None)
+        if status_code in BLOCKED_STATUS_CODES:
+            self._mark_blocked(f"HTTP {status_code}")
+            return
+        self.errors.append(f"Solicitud fallida ({type(failure.value).__name__}).")
+        logger.warning(
+            "Spider request failed; store=%s error=%s",
+            self.store_slug,
+            type(failure.value).__name__,
+        )
+
+    def _blocking_reason(self, response):
+        if response.status in BLOCKED_STATUS_CODES:
+            return f"HTTP {response.status}"
+        body = response.text[:20000].casefold()
+        if any(marker in body for marker in BLOCKED_MARKERS):
+            return "desafío o página de bloqueo detectada"
+        return ""
+
+    def _mark_blocked(self, reason):
+        self.blocked = True
+        self.errors.append(f"Bloqueo detectado: {reason}.")
+        logger.warning("Spider blocked; store=%s reason=%s", self.store_slug, reason)
+
+    def _looks_like_product(self, url):
+        path = urlparse(url).path.casefold()
+        return any(marker in path for marker in ("/p/", "/ip/", "/producto/"))
+
+    def _item(self, data):
+        return RawOffer(
+            store=self.store_slug,
+            name=data["name"],
+            normal_price=data["normal_price"],
+            offer_price=data["offer_price"],
+            product_url=data["product_url"],
+            image_url=data["image_url"],
+            category=data["category"],
+        )
