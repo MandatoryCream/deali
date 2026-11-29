@@ -22,7 +22,7 @@ type AccountView = 'catalog' | 'favorites' | 'cart'
 
 const CONFIGURED_PORTAL_URL = (import.meta.env.VITE_RENDER_BASE_URL || '').replace(/\/+$/, '')
 const ACCOUNT_PORTAL_URL =
-  CONFIGURED_PORTAL_URL || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
+  CONFIGURED_PORTAL_URL || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : 'https://deali-api.onrender.com')
 
 interface AppProps {
   authenticated?: boolean
