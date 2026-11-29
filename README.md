@@ -3,8 +3,8 @@
 Catálogo público de ofertas de alimentos (Jumbo y Unimarc). La SPA React se publica en GitHub Pages; Django REST Framework y el portal privado funcionan en Render. PostgreSQL de Supabase es la base de producción y Upstash Redis guarda temporalmente las respuestas de catálogo.
 
 
--GitHub Pages (Cliente Normal): https://mandatorycream.github.io/deali/
--En Render (Manejos de cuentas y Panel de Gestión): https://deali-api.onrender.com/
+- `GitHub Pages`: (Cliente Normal): https://mandatorycream.github.io/deali/ 
+- `En Render` (Manejos de cuentas y Panel de Gestión): https://deali-api.onrender.com/
 
 ## Componentes
 
