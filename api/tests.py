@@ -959,9 +959,46 @@ class DealiApiTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertContains(
             response,
-            "Estamos preparando tu catálogo",
+            "Tu cuenta y tus datos siguen guardados;",
             status_code=503,
         )
+
+    def test_customer_asset_check_rejects_a_missing_manifest(self):
+        with TemporaryDirectory() as directory:
+            manifest = Path(directory) / "missing.json"
+            with override_settings(DEALI_CUSTOMER_MANIFEST=manifest):
+                with self.assertRaisesRegex(
+                    CommandError,
+                    "Customer catalog manifest is missing or invalid",
+                ):
+                    call_command("check_customer_assets")
+
+    def test_customer_asset_check_rejects_missing_collected_files(self):
+        with TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "src/main.tsx": {
+                            "file": "assets/main-test.js",
+                            "css": ["assets/main-test.css"],
+                            "isEntry": True,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with override_settings(DEALI_CUSTOMER_MANIFEST=manifest):
+                with patch(
+                    "api.management.commands.check_customer_assets."
+                    "staticfiles_storage.exists",
+                    return_value=False,
+                ):
+                    with self.assertRaisesRegex(
+                        CommandError,
+                        "Customer catalog asset 'customer/assets/main-test.js'",
+                    ):
+                        call_command("check_customer_assets")
 
     @override_settings(DEALI_ADMIN_SETUP_TOKEN="one-time-secret-for-test")
     def test_admin_setup_creates_superuser_and_starts_admin_session_once(self):
