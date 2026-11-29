@@ -50,9 +50,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
-      - name: Run Jumbo and Líder spiders
+      - name: Run Jumbo and Unimarc spiders
         if: github.event_name != 'schedule' || steps.local_window.outputs.should_run == 'true'
-        run: python manage.py run_scrapers --stores jumbo,lider
+        run: python manage.py run_scrapers --stores jumbo,unimarc
       - name: Upload consolidated scraping artifact
         if: always() && (github.event_name != 'schedule' || steps.local_window.outputs.should_run == 'true')
         uses: actions/upload-artifact@v4
@@ -60,4 +60,5 @@ jobs:
           name: deali-scrape-${{ github.run_id }}
           path: .scrape-output/*.jsonl
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 7

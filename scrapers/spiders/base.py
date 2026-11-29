@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from urllib.parse import urlparse
 
 import scrapy
@@ -18,7 +19,9 @@ BLOCKED_MARKERS = (
     "captcha",
     "unusual traffic",
     "robot check",
+    "robot or human",
 )
+URL_WITH_QUERY = re.compile(r"(https?://[^\s?#]+)\?[^\s#]*")
 
 
 def _as_list(value):
@@ -33,7 +36,7 @@ def _product_nodes(value):
         types = _as_list(value.get("@type", []))
         if any(str(item).casefold() == "product" for item in types):
             yield value
-        for key in ("@graph", "itemListElement"):
+        for key in ("@graph", "itemListElement", "item"):
             if key in value:
                 yield from _product_nodes(value[key])
 
@@ -43,12 +46,20 @@ def _price_candidates(product, offers):
     for spec in _as_list(product.get("priceSpecification", [])):
         if isinstance(spec, dict):
             price_type = str(spec.get("priceType", "")).casefold()
-            if "list" in price_type or "regular" in price_type:
+            if (
+                "list" in price_type
+                or "regular" in price_type
+                or "strikethrough" in price_type
+            ):
                 normal_values.append(spec.get("price"))
     for spec in _as_list(offers.get("priceSpecification", [])):
         if isinstance(spec, dict):
             price_type = str(spec.get("priceType", "")).casefold()
-            if "list" in price_type or "regular" in price_type:
+            if (
+                "list" in price_type
+                or "regular" in price_type
+                or "strikethrough" in price_type
+            ):
                 normal_values.append(spec.get("price"))
     normal_values.extend(
         [product.get("listPrice"), product.get("regularPrice"), offers.get("highPrice")]
@@ -163,11 +174,15 @@ class BaseStoreSpider(scrapy.Spider):
         if status_code in BLOCKED_STATUS_CODES:
             self._mark_blocked(f"HTTP {status_code}")
             return
-        self.errors.append(f"Solicitud fallida ({type(failure.value).__name__}).")
+        error_type = type(failure.value).__name__
+        error_message = " ".join(failure.getErrorMessage().split())
+        error_message = URL_WITH_QUERY.sub(r"\1?<redacted>", error_message)[:240]
+        diagnostic = f"{error_type}: {error_message}" if error_message else error_type
+        self.errors.append(f"Solicitud fallida ({diagnostic}).")
         logger.warning(
             "Spider request failed; store=%s error=%s",
             self.store_slug,
-            type(failure.value).__name__,
+            diagnostic,
         )
 
     def _blocking_reason(self, response):

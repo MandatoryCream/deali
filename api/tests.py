@@ -1,12 +1,20 @@
 from datetime import datetime
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from asgiref.sync import async_to_sync
 import httpx
+from django.core.management import CommandError, call_command
 from django.test import Client, TestCase, override_settings
 from rest_framework.test import APIClient
 from scrapy.exceptions import DropItem
 from scrapy.http import HtmlResponse
+from twisted.internet.defer import Deferred
+from twisted.python.failure import Failure
 
 from api.cache import cache_get
 from api.management.commands.check_scrape_window import is_scrape_window
@@ -15,6 +23,7 @@ from scrapers.normalization import canonical_product_url, offer_is_valid, parse_
 from scrapers.pipelines import DjangoPersistencePipeline
 from scrapers.spiders.base import extract_jsonld_products
 from scrapers.spiders.jumbo import JumboSpider
+from scrapers.spiders.unimarc import UnimarcSpider
 
 
 class DealiDomainTests(TestCase):
@@ -59,6 +68,13 @@ class DealiDomainTests(TestCase):
             canonical_product_url("https://example.com/p/arroz", "jumbo")
         )
 
+    def _pipeline(self, spider):
+        crawler = SimpleNamespace(spider=spider)
+        pipeline = DjangoPersistencePipeline.from_crawler(crawler)
+        pipeline._uses_async_lifecycle = True
+        return pipeline
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
     def test_pipeline_upserts_valid_offers_and_records_a_run(self):
         class FakeSpider:
             store_slug = "jumbo"
@@ -66,9 +82,9 @@ class DealiDomainTests(TestCase):
             blocked = False
 
         spider = FakeSpider()
-        pipeline = DjangoPersistencePipeline()
-        pipeline.open_spider(spider)
-        pipeline.process_item(
+        pipeline = self._pipeline(spider)
+        async_to_sync(pipeline.open_spider)(spider)
+        async_to_sync(pipeline.process_item)(
             {
                 "store": "jumbo",
                 "name": "Aceite de oliva extra virgen",
@@ -80,11 +96,12 @@ class DealiDomainTests(TestCase):
             },
             spider,
         )
-        pipeline.close_spider(spider)
+        async_to_sync(pipeline.close_spider)(spider)
         self.assertEqual(Product.objects.filter(store=self.store).count(), 1)
         self.assertEqual(Product.objects.get(store=self.store).offer_price, 5000)
         self.assertEqual(ScrapeLog.objects.latest("execution_date").status, "SUCCESS")
 
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
     def test_pipeline_discards_under_threshold_items(self):
         class FakeSpider:
             store_slug = "jumbo"
@@ -92,10 +109,10 @@ class DealiDomainTests(TestCase):
             blocked = False
 
         spider = FakeSpider()
-        pipeline = DjangoPersistencePipeline()
-        pipeline.open_spider(spider)
+        pipeline = self._pipeline(spider)
+        async_to_sync(pipeline.open_spider)(spider)
         with self.assertRaises(DropItem):
-            pipeline.process_item(
+            async_to_sync(pipeline.process_item)(
                 {
                     "name": "Aceite de oliva",
                     "normal_price": 10000,
@@ -104,8 +121,167 @@ class DealiDomainTests(TestCase):
                 },
                 spider,
             )
-        pipeline.close_spider(spider)
+        async_to_sync(pipeline.close_spider)(spider)
         self.assertEqual(Product.objects.filter(store=self.store).count(), 1)
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    def test_pipeline_discards_non_food_items(self):
+        class FakeSpider:
+            store_slug = "jumbo"
+            errors = []
+            blocked = False
+
+        spider = FakeSpider()
+        pipeline = self._pipeline(spider)
+        async_to_sync(pipeline.open_spider)(spider)
+        with self.assertRaises(DropItem):
+            async_to_sync(pipeline.process_item)(
+                {
+                    "name": "Detergente líquido 3L",
+                    "normal_price": 15000,
+                    "offer_price": 7500,
+                    "product_url": "https://www.jumbo.cl/detergente/p",
+                    "category": "Limpieza",
+                },
+                spider,
+            )
+        async_to_sync(pipeline.close_spider)(spider)
+        self.assertEqual(Product.objects.filter(store=self.store).count(), 1)
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    def test_pipeline_close_is_safe_after_open_fails(self):
+        class FakeSpider:
+            store_slug = "missing"
+            errors = []
+            blocked = False
+
+        spider = FakeSpider()
+        pipeline = self._pipeline(spider)
+        with self.assertRaises(Store.DoesNotExist):
+            async_to_sync(pipeline.open_spider)(spider)
+
+        pipeline.close_spider(spider)
+
+        self.assertFalse(ScrapeLog.objects.exists())
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    @patch("scrapy.crawler.CrawlerProcess")
+    def test_run_scrapers_fails_when_crawlers_do_not_write_logs(
+        self, crawler_process_class
+    ):
+        deferreds = [Deferred(), Deferred()]
+        process = crawler_process_class.return_value
+        process.crawl.side_effect = deferreds
+
+        def fail_crawlers():
+            for deferred in deferreds:
+                deferred.errback(Failure(RuntimeError("pipeline startup failed")))
+
+        process.start.side_effect = fail_crawlers
+
+        with TemporaryDirectory() as output_dir:
+            with override_settings(DEALI_SCRAPE_ARTIFACT_DIR=Path(output_dir)):
+                with self.assertRaises(CommandError):
+                    call_command("run_scrapers", stores="jumbo,unimarc")
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    @patch("scrapy.crawler.CrawlerProcess")
+    def test_run_scrapers_fails_when_a_store_is_not_successful(
+        self, crawler_process_class
+    ):
+        deferreds = [Deferred(), Deferred()]
+        process = crawler_process_class.return_value
+        process.crawl.side_effect = deferreds
+
+        def finish_with_failed_logs():
+            ScrapeLog.objects.create(
+                store=self.store,
+                status=ScrapeLog.Status.FAILED,
+                error_trace="No offers parsed.",
+            )
+            ScrapeLog.objects.create(
+                store=Store.objects.get(slug="unimarc"),
+                status=ScrapeLog.Status.SUCCESS,
+            )
+            for deferred in deferreds:
+                deferred.callback(None)
+
+        process.start.side_effect = finish_with_failed_logs
+
+        with TemporaryDirectory() as output_dir:
+            with override_settings(DEALI_SCRAPE_ARTIFACT_DIR=Path(output_dir)):
+                with self.assertRaises(CommandError):
+                    call_command("run_scrapers", stores="jumbo,unimarc")
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    @patch("scrapy.crawler.CrawlerProcess")
+    def test_run_scrapers_allows_blocked_store_when_another_succeeds(
+        self, crawler_process_class
+    ):
+        deferreds = [Deferred(), Deferred()]
+        process = crawler_process_class.return_value
+        process.crawl.side_effect = deferreds
+
+        def finish_with_partial_block():
+            ScrapeLog.objects.create(
+                store=self.store,
+                status=ScrapeLog.Status.SUCCESS,
+            )
+            ScrapeLog.objects.create(
+                store=Store.objects.get(slug="unimarc"),
+                status=ScrapeLog.Status.FAILED,
+                blocked=True,
+                error_trace="Bloqueo detectado: HTTP 403.",
+            )
+            for deferred in deferreds:
+                deferred.callback(None)
+
+        process.start.side_effect = finish_with_partial_block
+        output = StringIO()
+
+        with TemporaryDirectory() as output_dir:
+            with override_settings(DEALI_SCRAPE_ARTIFACT_DIR=Path(output_dir)):
+                call_command(
+                    "run_scrapers",
+                    stores="jumbo,unimarc",
+                    stdout=output,
+                )
+
+        self.assertIn("Corrida terminada.", output.getvalue())
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    @patch("scrapy.crawler.CrawlerProcess")
+    def test_run_scrapers_succeeds_when_both_stores_report_success(
+        self, crawler_process_class
+    ):
+        deferreds = [Deferred(), Deferred()]
+        process = crawler_process_class.return_value
+        process.crawl.side_effect = deferreds
+
+        def finish_successfully():
+            ScrapeLog.objects.create(
+                store=self.store,
+                status=ScrapeLog.Status.SUCCESS,
+            )
+            ScrapeLog.objects.create(
+                store=Store.objects.get(slug="unimarc"),
+                status=ScrapeLog.Status.SUCCESS,
+            )
+            for deferred in deferreds:
+                deferred.callback(None)
+
+        process.start.side_effect = finish_successfully
+        output = StringIO()
+
+        with TemporaryDirectory() as output_dir:
+            with override_settings(DEALI_SCRAPE_ARTIFACT_DIR=Path(output_dir)):
+                call_command(
+                    "run_scrapers",
+                    stores="jumbo,unimarc",
+                    stdout=output,
+                )
+
+        self.assertIn("Corrida terminada.", output.getvalue())
 
     def test_jsonld_parser_reads_regular_and_offer_prices(self):
         html = """
@@ -134,6 +310,77 @@ class DealiDomainTests(TestCase):
         self.assertEqual(items[0]["normal_price"], 10000)
         self.assertEqual(items[0]["offer_price"], 5000)
 
+    def test_jsonld_parser_normalizes_products_for_both_stores(self):
+        html = """
+        <script type="application/ld+json">
+        {
+          "@type": "Product",
+          "name": "Arroz grano largo",
+          "url": "/p/arroz",
+          "offers": {
+            "@type": "Offer",
+            "price": "5000",
+            "priceSpecification": {"priceType": "ListPrice", "price": "10000"}
+          }
+        }
+        </script>
+        """
+        for spider_class, expected_url in (
+            (JumboSpider, "https://www.jumbo.cl/p/arroz"),
+            (UnimarcSpider, "https://www.unimarc.cl/p/arroz"),
+        ):
+            spider = spider_class()
+            response = HtmlResponse(
+                url=spider.listing_url,
+                body=html.encode(),
+                encoding="utf-8",
+            )
+
+            items = list(extract_jsonld_products(response, spider.store_slug))
+
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["product_url"], expected_url)
+            self.assertEqual(items[0]["normal_price"], 10000)
+            self.assertEqual(items[0]["offer_price"], 5000)
+
+    def test_jsonld_parser_reads_itemlist_products_and_strikethrough_prices(self):
+        html = """
+        <script type="application/ld+json">
+        {
+          "@type": "ItemList",
+          "itemListElement": [{
+            "@type": "ListItem",
+            "item": {
+              "@type": "Product",
+              "name": "Arroz grano largo",
+              "url": "/p/arroz",
+              "offers": {
+                "@type": "Offer",
+                "price": "5000",
+                "priceSpecification": {
+                  "@type": "UnitPriceSpecification",
+                  "priceType": "https://schema.org/StrikethroughPrice",
+                  "price": "10000"
+                }
+              }
+            }
+          }]
+        }
+        </script>
+        """
+        response = HtmlResponse(
+            url="https://www.jumbo.cl/jumbo-ofertas",
+            body=html.encode(),
+            encoding="utf-8",
+        )
+
+        items = list(extract_jsonld_products(response, "jumbo"))
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["normal_price"], 10000)
+        self.assertEqual(items[0]["offer_price"], 5000)
+        self.assertEqual(items[0]["product_url"], "https://www.jumbo.cl/p/arroz")
+
     def test_spider_marks_http_challenge_as_blocked(self):
         spider = JumboSpider()
         response = HtmlResponse(
@@ -143,6 +390,22 @@ class DealiDomainTests(TestCase):
         )
         self.assertEqual(spider._blocking_reason(response), "HTTP 429")
 
+    def test_spider_marks_robot_or_human_challenge_as_blocked(self):
+        spider = UnimarcSpider()
+        response = HtmlResponse(
+            url="https://www.unimarc.cl/",
+            body=b"<html><title>Robot or human?</title></html>",
+            encoding="utf-8",
+        )
+
+        self.assertTrue(spider._blocking_reason(response))
+
+    def test_spider_request_failure_records_diagnostic_message(self):
+        spider = JumboSpider()
+        spider.request_failed(Failure(RuntimeError("Browser launch failed")))
+
+        self.assertIn("Browser launch failed", spider.errors[0])
+
 
 class DealiApiTests(TestCase):
     def setUp(self):
@@ -150,8 +413,9 @@ class DealiApiTests(TestCase):
         self.jumbo = Store.objects.create(
             slug="jumbo", name="Jumbo", base_url="https://www.jumbo.cl"
         )
-        self.lider = Store.objects.create(
-            slug="lider", name="Líder", base_url="https://www.lider.cl"
+        self.unimarc, _ = Store.objects.get_or_create(
+            slug="unimarc",
+            defaults={"name": "Unimarc", "base_url": "https://www.unimarc.cl"},
         )
         self.offer = Product.objects.create(
             store=self.jumbo,

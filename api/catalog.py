@@ -2,13 +2,13 @@ from api.models import CATEGORY_CHOICES, STORE_CHOICES
 
 STORE_URLS = {
     "jumbo": "https://www.jumbo.cl",
-    "lider": "https://www.lider.cl",
+    "unimarc": "https://www.unimarc.cl",
 }
 
 def allowed_hosts(store_slug):
     return {
         "jumbo": ("jumbo.cl",),
-        "lider": ("lider.cl",),
+        "unimarc": ("unimarc.cl",),
     }.get(store_slug, ())
 
 def normalize_store_slug(value):

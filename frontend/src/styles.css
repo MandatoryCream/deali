@@ -89,7 +89,7 @@ h1, h2, h3, p { margin-top: 0; }
 .discount-badge small { margin-left: 3px; font-size: 8px; }
 .store-badge { right: 12px; font-size: 9px; text-transform: uppercase; }
 .store-jumbo { background: #dc3545; }
-.store-lider { background: #2874c8; }
+.store-unimarc { background: #1f6feb; }
 .offer-details { padding: 15px 15px 13px; }
 .offer-category { color: #8a958c; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 .offer-details h3 { display: -webkit-box; min-height: 42px; overflow: hidden; margin: 6px 0 12px; color: #29362f; font: 700 14px/1.45 Manrope, sans-serif; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

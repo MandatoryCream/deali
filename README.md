@@ -1,11 +1,11 @@
 # Deali
 
-Catálogo público de ofertas de Jumbo y Líder. La SPA React se publica en GitHub Pages; Django REST Framework y el portal privado funcionan en Render. PostgreSQL de Supabase es la base de producción y Upstash Redis guarda temporalmente las respuestas de catálogo.
+Catálogo público de ofertas de alimentos (Jumbo y Unimarc). La SPA React se publica en GitHub Pages; Django REST Framework y el portal privado funcionan en Render. PostgreSQL de Supabase es la base de producción y Upstash Redis guarda temporalmente las respuestas de catálogo.
 
 ## Componentes
 
 - `api/`: modelos, API REST, autenticación, portal privado, administración y pruebas.
-- `scrapers/`: spiders Scrapy + Playwright para Jumbo y Líder, normalización, persistencia y bitácoras.
+- `scrapers/`: spiders Scrapy + Playwright para Jumbo y Unimarc, normalización, persistencia y bitácoras.
 - `frontend/`: catálogo React + TypeScript.
 - `supabase/policies.sql`: políticas para impedir el acceso directo desde los roles públicos de Supabase.
 - `.github/workflows/`: despliegue de Pages y scraping diario.
@@ -58,7 +58,7 @@ Para una corrida real de spiders se necesita una base PostgreSQL configurada, Pl
 
 ```powershell
 python -m playwright install chromium
-python manage.py run_scrapers --stores jumbo,lider
+python manage.py run_scrapers --stores jumbo,unimarc
 ```
 
 La corrida registra resultados en `scrape_logs` y genera un JSONL consolidado en `.scrape-output/`. Un bloqueo se registra en la bitácora y se notifica en el portal privado de Render.

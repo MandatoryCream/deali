@@ -90,6 +90,8 @@ Los valores deben corresponder al mismo entorno que Render. Usa secretos de repo
 
 Comprueba también que las políticas del sitio permitan el scraping y mantén la concurrencia y pausas configuradas en los spiders.
 
+El workflow termina con éxito cuando al menos una tienda registra `SUCCESS` y no hay fallos técnicos sin bloqueo (una tienda marcada con `blocked=True` queda registrada en `scrape_logs` con advertencia sin abortar el resto de la corrida, salvo que se ejecute con `--strict`). El JSONL consolidado se publica como artefacto de Actions; revisa también **Panel de gestión → Scrapers y bitácoras** para confirmar ofertas y resultados por tienda.
+
 ## 6. Archivo de configuración compartido del equipo
 
 Para desarrollo local, copia `.env.team.example` como `.env.team` y completa solo valores de desarrollo. El archivo está excluido de Git; compártelo únicamente por un canal privado y revoca/reemplaza cualquier credencial que se filtre. No uses el archivo para distribuir secretos de producción: Render y GitHub Actions tienen almacenes de secretos separados.

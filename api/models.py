@@ -10,7 +10,7 @@ from django.utils import timezone
 
 STORE_CHOICES = (
     ("jumbo", "Jumbo"),
-    ("lider", "Líder"),
+    ("unimarc", "Unimarc"),
 )
 
 CATEGORY_CHOICES = (

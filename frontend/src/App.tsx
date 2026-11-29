@@ -158,7 +158,7 @@ function App() {
               <select id="store-filter" value={store} onChange={(event) => updateFilter(setStore, event.target.value as StoreFilter)}>
                 <option value="">Todos</option>
                 <option value="jumbo">Jumbo</option>
-                <option value="lider">Líder</option>
+                <option value="unimarc">Unimarc</option>
               </select>
             </div>
             <div className="filter-field">
@@ -253,7 +253,7 @@ function App() {
 function OfferCard({ offer }: { offer: Offer }) {
   const [imageFailed, setImageFailed] = useState(false)
   const discount = Math.round(Number(offer.discount_percentage))
-  const storeClass = offer.store === 'jumbo' ? 'store-jumbo' : 'store-lider'
+  const storeClass = offer.store === 'jumbo' ? 'store-jumbo' : 'store-unimarc'
 
   return (
     <article className="offer-card">

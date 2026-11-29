@@ -176,7 +176,7 @@ def offer_list(request):
     if query:
         offers = offers.filter(name__icontains=query)
     store = request.GET.get("store", "")
-    if store in {"jumbo", "lider"}:
+    if store in {"jumbo", "unimarc"}:
         offers = offers.filter(store__slug=store)
     return render(
         request,

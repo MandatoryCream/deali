@@ -6,6 +6,7 @@ from api.catalog import allowed_hosts
 from api.models import CATEGORY_CHOICES
 
 PRICE_DIGITS = re.compile(r"[^\d]")
+FOOD_CATEGORIES = {"Despensa", "Lácteos", "Carnes", "Bebidas", "Panadería"}
 CATEGORY_KEYWORDS = {
     "Lácteos": ("leche", "yogur", "queso", "mantequilla", "crema"),
     "Carnes": ("carne", "pollo", "vacuno", "cerdo", "pescado", "atún"),
@@ -61,6 +62,10 @@ def canonical_product_url(value, store_slug):
         fragment="",
     )
     return urlunparse(canonical)[:500]
+
+
+def is_food_category(category):
+    return category in FOOD_CATEGORIES
 
 
 def offer_is_valid(normal_price, offer_price, minimum_discount):

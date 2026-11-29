@@ -1,4 +1,4 @@
-export type StoreSlug = 'jumbo' | 'lider'
+export type StoreSlug = 'jumbo' | 'unimarc'
 
 export interface Offer {
   id: string

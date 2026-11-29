@@ -5,13 +5,14 @@ from api.models import SiteSetting, Store
 
 
 class Command(BaseCommand):
-    help = "Asegura que existan las tiendas Jumbo y Líder y la configuración base."
+    help = "Asegura que existan las tiendas Jumbo y Unimarc y la configuración base."
 
     def handle(self, *args, **options):
         stores = (
             ("jumbo", "Jumbo"),
-            ("lider", "Líder"),
+            ("unimarc", "Unimarc"),
         )
+        Store.objects.filter(slug="lider").update(is_active=False)
         for slug, name in stores:
             Store.objects.update_or_create(
                 slug=slug,
