@@ -1,0 +1,17 @@
+{% load static %}
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#193e2f">
+    <meta name="description" content="Tu catálogo Deali con favoritos y carrito.">
+    <title>Mi cuenta | Deali</title>
+    {% if customer_css %}<link rel="stylesheet" href="{% static customer_css %}">{% endif %}
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>window.__DEALI_AUTH_MODE__ = true;</script>
+    <script type="module" src="{% static customer_js %}"></script>
+  </body>
+</html>

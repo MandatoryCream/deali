@@ -1,6 +1,14 @@
 from django.contrib import admin
 
-from api.models import Product, ScrapeLog, SiteSetting, Store, User, Wishlist
+from api.models import (
+    CartItem,
+    Product,
+    ScrapeLog,
+    SiteSetting,
+    Store,
+    User,
+    Wishlist,
+)
 
 
 @admin.register(User)
@@ -38,6 +46,13 @@ class WishlistAdmin(admin.ModelAdmin):
     list_display = ("user", "product", "created_at")
     search_fields = ("user__email", "product__name")
     readonly_fields = ("id", "user", "product", "created_at")
+
+
+@admin.register(CartItem)
+class CartItemAdmin(admin.ModelAdmin):
+    list_display = ("user", "product", "quantity", "updated_at")
+    search_fields = ("user__email", "product__name")
+    readonly_fields = ("id", "created_at", "updated_at")
 
 
 @admin.register(ScrapeLog)

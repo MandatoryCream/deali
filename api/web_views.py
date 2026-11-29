@@ -3,18 +3,19 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login
+from django.contrib.auth import login, logout
 from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import transaction
 from django.http import Http404, HttpResponseForbidden, JsonResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import get_object_or_404, redirect, render, resolve_url
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
 from api.cache import invalidate_catalog_cache
+from api.customer_assets import customer_asset_paths
 from api.forms import (
     AdminSetupForm,
     ProductAdminForm,
@@ -30,7 +31,17 @@ staff_required = user_passes_test(lambda user: user.is_staff, login_url="manage-
 
 
 def home(request):
-    return redirect("manage-dashboard")
+    if settings.DEALI_FRONTEND_URL:
+        return redirect(settings.DEALI_FRONTEND_URL)
+    return redirect("account-home")
+
+
+class AccountLoginView(auth_views.LoginView):
+    template_name = "api/account_login.html"
+    redirect_authenticated_user = True
+
+    def get_success_url(self):
+        return resolve_url(settings.LOGIN_REDIRECT_URL)
 
 
 def staff_login(request):
@@ -111,8 +122,6 @@ def account_register(request):
             email=form.cleaned_data["email"],
             password=form.cleaned_data["password"],
         )
-        from django.contrib.auth import login
-
         login(request, user)
         messages.success(request, "Tu cuenta está lista. ¡Bienvenido a Deali!")
         return redirect("account-home")
@@ -120,15 +129,21 @@ def account_register(request):
 
 
 @login_required(login_url="account-login")
+@never_cache
 def account_home(request):
     if request.user.is_staff:
         return redirect("manage-dashboard")
-    favorites = (
-        Wishlist.objects.filter(user=request.user)
-        .select_related("product", "product__store")
-        .order_by("-created_at")
-    )
-    return render(request, "api/account.html", {"favorites": favorites})
+
+    assets = customer_asset_paths()
+    if assets is None:
+        return render(request, "api/customer_app_unavailable.html", status=503)
+    return render(request, "api/customer_app.html", assets)
+
+
+@require_POST
+def account_logout(request):
+    logout(request)
+    return redirect(settings.DEALI_FRONTEND_URL or "account-login")
 
 
 @login_required(login_url="account-login")

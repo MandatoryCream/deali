@@ -104,7 +104,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        "BACKEND": "DealiMain.storage.DealiStaticFilesStorage"
     },
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -140,7 +140,32 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
 GITHUB_REPOSITORY = os.getenv("GITHUB_REPOSITORY", "")
 GITHUB_WORKFLOW_ID = os.getenv("GITHUB_WORKFLOW_ID", "scrape.yml")
 GITHUB_REF = os.getenv("GITHUB_REF", "main")
-DEALI_FRONTEND_URL = os.getenv("DEALI_FRONTEND_URL", "")
+DEALI_FRONTEND_URL = os.getenv("DEALI_FRONTEND_URL", "").strip().rstrip("/")
+if DEALI_FRONTEND_URL:
+    DEALI_FRONTEND_URL += "/"
+DEALI_CUSTOMER_MANIFEST = Path(
+    os.getenv(
+        "DEALI_CUSTOMER_MANIFEST",
+        str(BASE_DIR / "api" / "static" / "customer" / ".vite" / "manifest.json"),
+    )
+)
+
+LOGIN_REDIRECT_URL = "account-home"
+LOGOUT_REDIRECT_URL = DEALI_FRONTEND_URL or "account-login"
+
+if not DEBUG:
+    if not DEALI_FRONTEND_URL:
+        raise RuntimeError(
+            "DEALI_FRONTEND_URL must point to the public catalog outside development."
+        )
+    if "localhost" in DEALI_FRONTEND_URL.lower() or "127.0.0.1" in DEALI_FRONTEND_URL:
+        raise RuntimeError(
+            "DEALI_FRONTEND_URL must point to the public catalog outside development."
+        )
+    if not DEALI_FRONTEND_URL.startswith("https://"):
+        raise RuntimeError(
+            "DEALI_FRONTEND_URL must use HTTPS in production."
+        )
 
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG

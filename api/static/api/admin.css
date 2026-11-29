@@ -141,6 +141,16 @@ input:focus, select:focus, textarea:focus { border-color: #76a953; box-shadow: 0
 .account-empty { margin-top: 30px; border: 1px solid var(--line); border-radius: 16px; background: white; }
 .account-footer { margin-top: 40px; color: #87928b; font-size: 11px; text-align: center; }
 .login-footnote a { color: var(--green); font-weight: 700; }
+.account-login-page { background: radial-gradient(circle at 82% 8%, #dff0d2 0, transparent 38%), radial-gradient(circle at 10% 90%, #f3f7df 0, transparent 35%), var(--paper); }
+.account-login-card { border-top: 4px solid var(--green-dark); }
+.login-eyebrow { display: inline-flex; margin-bottom: 8px; color: #78904d; font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+.account-login-card h1 { font-size: 25px; line-height: 1.2; }
+.login-public-link { margin: 12px 0 0 !important; text-align: center; }
+.login-public-link a { color: #7b8780; font-size: 12px; font-weight: 600; text-decoration: none; }
+.login-public-link a:hover { text-decoration: underline; }
+.login-staff-link { margin: 18px 0 0 !important; text-align: right; }
+.login-staff-link a { color: #aeb7b0; font-size: 11px; text-decoration: none; }
+.login-staff-link a:hover { color: #7b8780; text-decoration: underline; }
 
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: 1fr; }

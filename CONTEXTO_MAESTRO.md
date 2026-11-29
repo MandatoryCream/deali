@@ -11,10 +11,11 @@
 **Deali** es una plataforma web (caso de estudio / proyecto educativo) orientada a centralizar y mostrar un catálogo público de ofertas de productos alimenticios de supermercados chilenos (**Jumbo** y **Unimarc**), filtrando productos que cumplan un umbral mínimo de descuento configurado por administración.
 
 El sistema se divide en tres superficies principales:
-1. **Catálogo Público (SPA):** Aplicación React + TypeScript alojada en **GitHub Pages**, que consume la API REST pública.
+1. **Catálogo Público (SPA):** Aplicación React + TypeScript alojada en **GitHub Pages**, pública y de solo lectura.
 2. **Backend API + Portal de Gestión y Cuentas:** Aplicación Django + Django REST Framework alojada en **Render**, con:
-   - API REST (`/api/...`) para catálogo, autenticación de usuarios y lista de favoritos (*wishlist*).
-   - Portal SSR privado (`/cuenta/...` y `/manage/...`) para gestión de cuentas, revisión de ofertas, configuración del umbral mínimo, bitácoras de scraping y disparo manual del workflow de GitHub Actions.
+   - API REST (`/api/...`) para catálogo, autenticación de usuarios, favoritos (*wishlist*) y carrito.
+   - Portal de clientes (`/cuenta/...`) que sirve la misma SPA del catálogo, con sesión Django y controles de favoritos/carrito.
+   - Portal SSR de administración (`/manage/...`) para revisión de ofertas, gestión de usuarios, configuración del umbral mínimo, bitácoras de scraping y disparo manual del workflow.
 3. **Motor de Recolección (Scrapers):** Spiders en **Scrapy + Playwright (Chromium)** ejecutados desde el comando Django `run_scrapers`, automatizados diariamente mediante **GitHub Actions** (`scrape.yml`).
 
 ---
@@ -25,7 +26,7 @@ El sistema se divide en tres superficies principales:
 flowchart LR
     U[Usuario / Navegador] -->|HTTPS| GP[GitHub Pages: SPA React]
     GP -->|CORS + API REST| RN[Render: Django + DRF + Gunicorn]
-    U -->|SSR /manage y /cuenta| RN
+    U -->|Sesión cliente /cuenta y staff /manage| RN
     RN <-->|Cache JSON catálogo| RD[(Upstash Redis REST)]
     RN <-->|ORM PostgreSQL| SB[(Supabase PostgreSQL)]
     RN -->|workflow_dispatch| GA[GitHub Actions: scrape.yml]
@@ -70,20 +71,23 @@ BienDeali/
 ├── DealiMain/                      # Proyecto raíz Django
 │   ├── settings.py                 # Configuración central (DB, Redis, CORS, sesiones, seguridad)
 │   ├── urls.py                     # Enrutamiento raíz (/api/ y portal SSR)
+│   ├── storage.py                  # WhiteNoise con fallback de assets en desarrollo/tests
 │   ├── wsgi.py / asgi.py           # Puntos de entrada WSGI/ASGI
 ├── api/                            # App principal: modelos, API REST, portal SSR y comandos
+│   ├── customer_assets.py          # Resuelve assets del build de la SPA autenticada
 │   ├── management/commands/
 │   │   ├── check_scrape_window.py  # Verifica ventana horaria America/Santiago
 │   │   ├── run_scrapers.py         # Ejecuta spiders vía CrawlerProcess y valida ScrapeLog
 │   │   └── seed_deali.py           # Inicializa tiendas base (jumbo, unimarc) y SiteSetting
 │   ├── migrations/                 # Migraciones de esquema Django
-│   ├── static/api/admin.css        # Estilos del portal SSR
-│   ├── templates/api/              # Plantillas HTML (dashboard, scrapes, offers, users, login, etc.)
+│   ├── static/api/admin.css        # Estilos del portal de gestión y autenticación
+│   ├── static/customer/            # Build de la SPA para /cuenta (generado en Render, no versionado)
+│   ├── templates/api/              # Plantillas HTML (panel, login cliente/staff y shell SPA)
 │   ├── templatetags/deali_format.py
 │   ├── cache.py                    # Cliente REST para Upstash Redis con fallback silencioso
 │   ├── catalog.py                  # Constantes y hosts permitidos por tienda
 │   ├── forms.py                    # Formularios del portal de gestión
-│   ├── models.py                   # User, Store, Product, Wishlist, ScrapeLog, SiteSetting
+│   ├── models.py                   # User, Store, Product, Wishlist, CartItem, ScrapeLog, SiteSetting
 │   ├── serializers.py              # Serializadores DRF
 │   ├── services.py                 # Lógica auxiliar (disparo de workflow GitHub, etc.)
 │   ├── tests.py                    # Suite de pruebas Django + Scrapy
@@ -92,7 +96,8 @@ BienDeali/
 │   └── web_views.py                # Vistas SSR del portal privado y administración
 ├── frontend/                       # SPA pública React + TypeScript
 │   ├── src/
-│   │   ├── App.tsx                 # Catálogo, filtros, sesión y wishlist
+│   │   ├── App.tsx                 # Catálogo público y autenticado, favoritos y carrito
+│   │   ├── lib/api.ts              # Cliente API con sesión same-origin y token CSRF
 │   │   ├── lib/format.ts           # Formateo CLP/porcentajes + pruebas Vitest
 │   │   ├── styles.css              # Hoja de estilos principal
 │   │   └── types.ts                # Contratos TypeScript
@@ -127,6 +132,7 @@ BienDeali/
 | `stores` | `Store` | `slug` único (`jumbo`, `unimarc`), `name`, `base_url`, `is_active`. |
 | `products` | `Product` | PK `UUID`, FK `store` (`PROTECT`), `name`, `normal_price` (`> 0`), `offer_price` (`< normal_price`), `product_url`, `image_url`, `category`, `last_updated`, `is_active`. Restricción única `(store, product_url)`. Índices `(store, category)` y `(is_active, -last_updated)`. |
 | `wishlist` | `Wishlist` | PK `UUID`, FK `user`, FK `product` (`CASCADE`), único `(user, product)`. |
+| `cart_items` | `CartItem` | PK `UUID`, FK `user` y `product`, `quantity` (1–99), único `(user, product)`; persiste la lista del cliente, sin compras ni pagos. |
 | `scrape_logs` | `ScrapeLog` | FK `store`, `execution_date`, `duration_seconds`, `items_found`, `items_saved`, `status` (`RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED`), `blocked` (bool), `error_trace` (máx 3000 chars). |
 | `site_settings` | `SiteSetting` | Singleton (`id=1`), `minimum_discount` (porcentaje mínimo para aceptar ofertas, predeterminado 25 y rango 25–60), `admin_bootstrap_complete`. |
 
@@ -137,10 +143,11 @@ BienDeali/
 ### API REST (`api/urls.py`, prefijo `/api/`)
 - **Públicos:** `health/`, `offers/`, `stores/`, `categories/`
 - **Autenticación:** `auth/csrf/`, `auth/register/`, `auth/login/`, `auth/logout/`, `auth/me/`
-- **Usuario autenticado:** `wishlist/`, `wishlist/<uuid:product_id>/`
+- **Usuario autenticado:** `wishlist/`, `wishlist/<uuid:product_id>/`, `cart/`, `cart/<uuid:product_id>/`
 
 ### Portal Web SSR (`api/web_urls.py`)
-- **Cuentas de usuario:** `cuenta/`, `cuenta/login/`, `cuenta/registro/`, `cuenta/favoritos/<uuid:product_id>/`, `cuenta/salir/`
+- **Cuentas de usuario:** `cuenta/` (SPA protegida por sesión), `cuenta/login/`, `cuenta/registro/`, `cuenta/favoritos/<uuid:product_id>/`, `cuenta/salir/`.
+- El login/registro de clientes es distinto de `/manage/login/`; el login de clientes incluye un enlace secundario discreto para staff. El logout del cliente vuelve al catálogo público.
 - **Administración (`/manage/`):** `setup/` (bootstrap inicial protegido por `DEALI_ADMIN_SETUP_TOKEN`), `login/`, `logout/`, `""` (dashboard), `offers/`, `offers/<uuid:product_id>/`, `users/`, `users/<uuid:user_id>/`, `settings/`, `scrapes/`, `scrapes/alerts/` (polling cada 30s en UI), `scrapes/run/` (dispara `scrape.yml` vía GitHub API).
 
 ---
@@ -165,9 +172,9 @@ BienDeali/
 
 ## 8. Variables de Entorno y Secretos
 
-- **Backend (Render / `.env.team`):** `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DATABASE_URL` (opcional en local; sin ella usa SQLite), `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `DEALI_FRONTEND_URL`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `DEALI_ADMIN_SETUP_TOKEN`, `GITHUB_TOKEN`, `GITHUB_REPOSITORY`, `GITHUB_WORKFLOW_ID`, `GITHUB_REF`.
+- **Backend (Render / `.env.team`):** `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DATABASE_URL` (opcional en local; sin ella usa SQLite), `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `DEALI_FRONTEND_URL` (obligatoria en producción; HTTPS y sin localhost), `DEALI_CUSTOMER_MANIFEST` (opcional; por defecto apunta al manifest del build), `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `DEALI_ADMIN_SETUP_TOKEN`, `GITHUB_TOKEN`, `GITHUB_REPOSITORY`, `GITHUB_WORKFLOW_ID`, `GITHUB_REF`.
 - **GitHub Actions (`scrape.yml`):** Secrets de repositorio `DATABASE_URL`, `DJANGO_SECRET_KEY`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`.
-- **GitHub Pages (`pages.yml`):** Variables de repositorio `VITE_API_BASE_URL`, `VITE_RENDER_BASE_URL`, `VITE_BASE_PATH` (nunca secretos).
+- **GitHub Pages (`pages.yml`):** Variables de repositorio `VITE_API_BASE_URL`, `VITE_RENDER_BASE_URL` y `VITE_BASE_PATH` (nunca secretos); el workflow exige las dos URLs Render en HTTPS y rechaza localhost.
 
 ---
 
@@ -177,6 +184,8 @@ BienDeali/
 2. **Aislamiento de pruebas locales:** Si `.env` / `.env.team` o el entorno tiene `DATABASE_URL` apuntando a Supabase sin red (o en sandbox), `python manage.py test` fallará intentando conectar al pooler de Supabase. Para pruebas locales aisladas se debe forzar SQLite (`DATABASE_URL=sqlite:///test_isolated.sqlite3`) y limpiar `UPSTASH_REDIS_REST_URL=""` para evitar timeouts de red.
 3. **Respeto a `ROBOTSTXT_OBEY = True`:** Los spiders obedecen `robots.txt` por configuración explícita. Chromium verificó que Unimarc devuelve `404` para ese recurso; se mantienen los límites de frecuencia del scraper.
 4. **Contrato de `run_scrapers`:** Por defecto permite que la corrida termine si una tienda exitosa coincide con otra que reportó bloqueo; `--strict` exige `SUCCESS` en todas las tiendas solicitadas.
+5. **Sesión cliente:** El catálogo de Pages no inspecciona cookies de Render. “Mi cuenta” envía a `/cuenta/`; Django redirige al login si no hay sesión o sirve la SPA autenticada si el cliente ya ingresó. Así, las llamadas de favoritos/carrito son same-origin con la sesión Django.
+6. **Build del portal cliente:** `render.yaml` ejecuta `npm run build:customer` antes de `collectstatic`; el manifest de Vite en `api/static/customer/.vite/manifest.json` determina los assets de `/cuenta/`. Si el build falta, `/cuenta/` responde 503 con una página explicativa.
 
 ---
 
@@ -184,7 +193,6 @@ BienDeali/
 
 | Prioridad | Área | Problema observado / Pendiente | Archivos relacionados |
 | :--- | :--- | :--- | :--- |
-| **Alta** | Git / Despliegue | Los arreglos de `plan.md` (pipeline async-safe, `run_scrapers`, `include-hidden-files`, JSON-LD) siguen solo en el árbol local sin commit ni push a `main`. | [plan.md](plan.md), [.github/workflows/scrape.yml](.github/workflows/scrape.yml) |
 | **Alta** | Tests Unitarios | Los tests `test_pipeline_*` (`test_pipeline_close_is_safe_after_open_fails`, `test_pipeline_upserts_valid_offers_and_records_a_run`, `test_pipeline_discards_under_threshold_items`) **se quedan colgados (deadlock)** localmente bajo `TestCase` al invocar `async_to_sync(manager.open_spider_async)()` con Scrapy `2.20.0` + `sync_to_async(thread_sensitive=True)`. | [api/tests.py](api/tests.py), [scrapers/pipelines.py](scrapers/pipelines.py) |
 | **Media** | Extracción Unimarc en Actions | Chromium local recibió HTTP 200 y pudo leer los datos VTEX de `#__NEXT_DATA__`; queda validar el mismo resultado en el runner de GitHub Actions. El endpoint directo desde consola devolvió HTTP 403 y no se usa como vía de extracción. | [scrapers/spiders/unimarc.py](scrapers/spiders/unimarc.py), [.github/workflows/scrape.yml](.github/workflows/scrape.yml) |
 | **Media** | Extracción real Jumbo | Falta verificar en producción (tras subir los cambios) si `JumboSpider` extrae ofertas reales suficientes desde `https://www.jumbo.cl/jumbo-ofertas` o si la estructura actual del sitio requiere selectores adicionales más allá de JSON-LD y los fallbacks genéricos. | [scrapers/spiders/jumbo.py](scrapers/spiders/jumbo.py), [scrapers/spiders/base.py](scrapers/spiders/base.py) |
@@ -198,3 +206,4 @@ BienDeali/
 | `2026-11-28` | Antigravity | Creación inicial del Dossier / Contexto Maestro tras auditoría del código fuente, diffs locales de `plan.md` y ejecución de pruebas aisladas. |
 | `2026-11-28` | Antigravity | Actualización del catálogo, filtros de categorías alimenticias (`FOOD_CATEGORIES`), resiliencia de `run_scrapers` ante bloqueos parciales y corrección de `test_pipeline_*`. |
 | `2026-11-29` | Copilot | Umbral configurable 25–60% con valor predeterminado 25%; extracción Unimarc desde datos VTEX renderizados por Playwright y precisión en la clasificación de HTTP 403. |
+| `2026-11-29` | Copilot | Catálogo de cliente autenticado reutilizando la SPA, carrito persistente por usuario, rutas de sesión y login visualmente separado del panel staff. |

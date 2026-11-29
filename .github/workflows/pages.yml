@@ -24,14 +24,29 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Require the deployed API URL
+      - name: Validate deployment URLs
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_RENDER_BASE_URL: ${{ vars.VITE_RENDER_BASE_URL }}
         run: |
-          if [ -z "$VITE_API_BASE_URL" ]; then
-            echo "::error::Set the repository variable VITE_API_BASE_URL to the Render API URL."
-            exit 1
-          fi
+          for name in VITE_API_BASE_URL VITE_RENDER_BASE_URL; do
+            value="${!name}"
+            if [ -z "$value" ]; then
+              echo "::error::Set the repository variable $name to the deployed Render URL."
+              exit 1
+            fi
+            case "$value" in
+              *localhost*|*127.0.0.1*|*0.0.0.0*)
+                echo "::error::$name must not point to localhost in the Pages build."
+                exit 1
+                ;;
+              https://*) ;;
+              *)
+                echo "::error::$name must be an HTTPS URL."
+                exit 1
+                ;;
+            esac
+          done
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci

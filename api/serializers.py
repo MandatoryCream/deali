@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 from rest_framework import serializers
 
 from api.catalog import STORE_URLS, allowed_hosts
-from api.models import Product, ScrapeLog, Store, User, Wishlist
+from api.models import CartItem, Product, ScrapeLog, Store, User, Wishlist
 
 
 def safe_offer_url(product):
@@ -57,6 +57,25 @@ class WishlistSerializer(serializers.ModelSerializer):
     class Meta:
         model = Wishlist
         fields = ["id", "created_at", "product"]
+
+
+class CartItemSerializer(serializers.ModelSerializer):
+    product = OfferSerializer(read_only=True)
+    subtotal = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CartItem
+        fields = [
+            "id",
+            "quantity",
+            "created_at",
+            "updated_at",
+            "subtotal",
+            "product",
+        ]
+
+    def get_subtotal(self, item):
+        return item.quantity * item.product.offer_price
 
 
 class UserSerializer(serializers.ModelSerializer):

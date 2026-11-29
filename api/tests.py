@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -19,7 +20,15 @@ from twisted.python.failure import Failure
 from api.cache import cache_get
 from api.management.commands.check_scrape_window import is_scrape_window
 from api.forms import SiteSettingForm
-from api.models import Product, ScrapeLog, SiteSetting, Store, User, Wishlist
+from api.models import (
+    CartItem,
+    Product,
+    ScrapeLog,
+    SiteSetting,
+    Store,
+    User,
+    Wishlist,
+)
 from scrapers.normalization import canonical_product_url, offer_is_valid, parse_clp
 from scrapers.pipelines import DjangoPersistencePipeline
 from scrapers.spiders.base import extract_jsonld_products
@@ -697,6 +706,128 @@ class DealiApiTests(TestCase):
         )
         self.assertEqual(Wishlist.objects.count(), 1)
 
+    def test_cart_is_private_and_supports_quantity_updates(self):
+        owner = User.objects.create_user("cart-owner@example.com", "Long-Password-942!")
+        other = User.objects.create_user("cart-other@example.com", "Long-Password-942!")
+
+        self.client.force_authenticate(user=owner)
+        response = self.client.post(
+            "/api/cart/",
+            {"product_id": str(self.offer.id), "quantity": 2},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["item"]["quantity"], 2)
+
+        response = self.client.post(
+            "/api/cart/",
+            {"product_id": str(self.offer.id), "quantity": 3},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["item"]["quantity"], 5)
+
+        response = self.client.patch(
+            f"/api/cart/{self.offer.id}/", {"quantity": 4}, format="json"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["item"]["quantity"], 4)
+
+        self.client.force_authenticate(user=other)
+        self.assertEqual(self.client.get("/api/cart/").data["data"], [])
+        self.assertEqual(
+            self.client.patch(
+                f"/api/cart/{self.offer.id}/", {"quantity": 1}, format="json"
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/cart/{self.offer.id}/").status_code, 404
+        )
+
+        self.client.force_authenticate(user=owner)
+        response = self.client.get("/api/cart/")
+        self.assertEqual(response.data["count"], 4)
+        self.assertEqual(response.data["subtotal"], self.offer.offer_price * 4)
+        self.assertEqual(response.data["savings"], self.offer.discount_amount * 4)
+
+        self.assertEqual(
+            self.client.delete(f"/api/cart/{self.offer.id}/").status_code, 200
+        )
+        self.assertFalse(CartItem.objects.filter(user=owner).exists())
+
+    def test_cart_rejects_invalid_quantities_and_inactive_products(self):
+        owner = User.objects.create_user("cart-quantity@example.com", "Long-Password-942!")
+        self.client.force_authenticate(user=owner)
+
+        for quantity in (0, 100, "many", True, 1.5):
+            with self.subTest(quantity=quantity):
+                response = self.client.post(
+                    "/api/cart/",
+                    {"product_id": str(self.offer.id), "quantity": quantity},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400)
+
+        self.client.post(
+            "/api/cart/",
+            {"product_id": str(self.offer.id), "quantity": 1},
+            format="json",
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/cart/{self.offer.id}/", {"quantity": 0}, format="json"
+            ).status_code,
+            400,
+        )
+
+        self.offer.is_active = False
+        self.offer.save(update_fields=["is_active"])
+        self.assertEqual(
+            self.client.post(
+                "/api/cart/",
+                {"product_id": str(self.offer.id), "quantity": 1},
+                format="json",
+            ).status_code,
+            404,
+        )
+
+    def test_cart_does_not_silently_cap_additions_over_99(self):
+        owner = User.objects.create_user("cart-limit@example.com", "Long-Password-942!")
+        self.client.force_authenticate(user=owner)
+        CartItem.objects.create(user=owner, product=self.offer, quantity=99)
+
+        response = self.client.post(
+            "/api/cart/",
+            {"product_id": str(self.offer.id), "quantity": 1},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            CartItem.objects.get(user=owner, product=self.offer).quantity,
+            99,
+        )
+
+    def test_cart_requires_authentication(self):
+        response = APIClient().get("/api/cart/")
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_cart_can_be_cleared(self):
+        owner = User.objects.create_user("cart-clear@example.com", "Long-Password-942!")
+        self.client.force_authenticate(user=owner)
+        self.client.post(
+            "/api/cart/",
+            {"product_id": str(self.offer.id), "quantity": 2},
+            format="json",
+        )
+
+        response = self.client.delete("/api/cart/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["deleted"], 1)
+        self.assertFalse(CartItem.objects.filter(user=owner).exists())
+
     def test_registration_creates_a_non_admin_account(self):
         response = self.client.post(
             "/api/auth/register/",
@@ -726,6 +857,111 @@ class DealiApiTests(TestCase):
         response = browser.get("/manage/")
         self.assertEqual(response.status_code, 302)
         self.assertIn("/manage/login/", response["Location"])
+
+    def test_account_login_redirects_to_the_authenticated_catalog(self):
+        User.objects.create_user("client@example.com", "Long-Password-942!")
+
+        response = Client().post(
+            "/cuenta/login/",
+            {
+                "username": "client@example.com",
+                "password": "Long-Password-942!",
+                "next": "/manage/",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/cuenta/")
+
+    def test_account_login_page_keeps_staff_access_separate(self):
+        response = Client().get("/cuenta/login/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "CUENTA DE CLIENTE")
+        self.assertContains(response, "Acceso para administración")
+        self.assertContains(response, "/manage/login/")
+
+    @override_settings(DEALI_FRONTEND_URL="https://example.test/deali/")
+    def test_account_logout_redirects_to_the_public_catalog(self):
+        user = User.objects.create_user("logout@example.com", "Long-Password-942!")
+        browser = Client()
+        browser.force_login(user)
+
+        response = browser.post("/cuenta/salir/")
+
+        self.assertRedirects(
+            response,
+            "https://example.test/deali/",
+            fetch_redirect_response=False,
+        )
+        self.assertNotIn("_auth_user_id", browser.session)
+
+    def test_staff_logout_redirects_to_the_staff_login(self):
+        staff = User.objects.create_user(
+            "staff-logout@example.com",
+            "Long-Password-942!",
+            is_staff=True,
+        )
+        browser = Client()
+        browser.force_login(staff)
+
+        response = browser.post("/manage/logout/")
+
+        self.assertRedirects(response, "/manage/login/")
+
+    @override_settings(DEALI_FRONTEND_URL="https://example.test/deali/")
+    def test_backend_root_redirects_to_the_public_catalog(self):
+        response = Client().get("/")
+
+        self.assertRedirects(
+            response,
+            "https://example.test/deali/",
+            fetch_redirect_response=False,
+        )
+
+    def test_authenticated_account_serves_the_customer_spa(self):
+        user = User.objects.create_user("spa@example.com", "Long-Password-942!")
+        browser = Client()
+        browser.force_login(user)
+
+        with TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "src/main.tsx": {
+                            "file": "assets/main-test.js",
+                            "css": ["assets/main-test.css"],
+                            "isEntry": True,
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with override_settings(DEALI_CUSTOMER_MANIFEST=manifest):
+                response = browser.get("/cuenta/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "window.__DEALI_AUTH_MODE__ = true")
+        self.assertContains(response, "/static/customer/assets/main-test.js")
+        self.assertContains(response, "/static/customer/assets/main-test.css")
+
+    def test_authenticated_account_reports_a_missing_customer_build(self):
+        user = User.objects.create_user("spa-missing@example.com", "Long-Password-942!")
+        browser = Client()
+        browser.force_login(user)
+
+        with TemporaryDirectory() as directory:
+            missing_manifest = Path(directory) / "missing.json"
+            with override_settings(DEALI_CUSTOMER_MANIFEST=missing_manifest):
+                response = browser.get("/cuenta/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(
+            response,
+            "Estamos preparando tu catálogo",
+            status_code=503,
+        )
 
     @override_settings(DEALI_ADMIN_SETUP_TOKEN="one-time-secret-for-test")
     def test_admin_setup_creates_superuser_and_starts_admin_session_once(self):

@@ -18,4 +18,10 @@ urlpatterns = [
         views.WishlistDeleteView.as_view(),
         name="wishlist-delete",
     ),
+    path("cart/", views.CartView.as_view(), name="cart"),
+    path(
+        "cart/<uuid:product_id>/",
+        views.CartItemDetailView.as_view(),
+        name="cart-item",
+    ),
 ]

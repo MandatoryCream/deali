@@ -1,9 +1,11 @@
 import logging
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import ExpressionWrapper, F, FloatField, Value
 from django.db.models.functions import Cast
 from django.middleware.csrf import get_token
@@ -14,8 +16,9 @@ from rest_framework.views import APIView
 
 from api.cache import build_catalog_cache_key, cache_get, cache_set
 from api.catalog import normalize_category, normalize_store_slug
-from api.models import Product, SiteSetting, Store, User, Wishlist
+from api.models import CartItem, Product, SiteSetting, Store, User, Wishlist
 from api.serializers import (
+    CartItemSerializer,
     OfferSerializer,
     StoreSerializer,
     UserSerializer,
@@ -193,7 +196,12 @@ class LogoutView(APIView):
 
     def post(self, request):
         logout(request)
-        return Response({"detail": "Sesión cerrada."})
+        return Response(
+            {
+                "detail": "Sesión cerrada.",
+                "redirect_url": settings.DEALI_FRONTEND_URL or "/",
+            }
+        )
 
 
 class MeView(APIView):
@@ -202,7 +210,10 @@ class MeView(APIView):
     def get(self, request):
         user = request.user
         return Response(
-            {"user": UserSerializer(user).data if user.is_authenticated else None}
+            {
+                "user": UserSerializer(user).data if user.is_authenticated else None,
+                "public_site_url": settings.DEALI_FRONTEND_URL or "/",
+            }
         )
 
 
@@ -241,4 +252,117 @@ class WishlistDeleteView(APIView):
         ).delete()
         if not deleted:
             return Response({"detail": "La oferta no estaba en tus favoritos."}, status=404)
+        return Response({"deleted": True})
+
+
+class CartView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @staticmethod
+    def parse_quantity(value):
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value if 1 <= value <= 99 else None
+
+    @staticmethod
+    def build_payload(user):
+        items = list(
+            CartItem.objects.filter(user=user)
+            .select_related("product", "product__store")
+            .order_by("-updated_at")
+        )
+        return {
+            "data": CartItemSerializer(items, many=True).data,
+            "count": sum(item.quantity for item in items),
+            "items_count": len(items),
+            "subtotal": sum(
+                item.quantity * item.product.offer_price for item in items
+            ),
+            "savings": sum(
+                item.quantity * item.product.discount_amount for item in items
+            ),
+        }
+
+    def get(self, request):
+        return Response(self.build_payload(request.user))
+
+    def post(self, request):
+        product_id = request.data.get("product_id")
+        try:
+            product = Product.objects.get(id=product_id, is_active=True)
+        except (Product.DoesNotExist, ValueError, TypeError):
+            return Response({"detail": "Oferta no encontrada."}, status=404)
+
+        quantity = self.parse_quantity(request.data.get("quantity", 1))
+        if quantity is None:
+            return Response(
+                {"detail": "La cantidad debe ser un número entre 1 y 99."},
+                status=400,
+            )
+
+        with transaction.atomic():
+            item, created = CartItem.objects.select_for_update().get_or_create(
+                user=request.user,
+                product=product,
+                defaults={"quantity": quantity},
+            )
+            if not created:
+                updated_quantity = item.quantity + quantity
+                if updated_quantity > 99:
+                    return Response(
+                        {"detail": "No puedes agregar más de 99 unidades."},
+                        status=400,
+                    )
+                item.quantity = updated_quantity
+                item.save(update_fields=["quantity", "updated_at"])
+
+        return Response(
+            {"created": created, "item": CartItemSerializer(item).data},
+            status=201 if created else 200,
+        )
+
+    def delete(self, request):
+        deleted, _ = CartItem.objects.filter(user=request.user).delete()
+        return Response({"deleted": deleted})
+
+
+class CartItemDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, product_id):
+        return self._update(request, product_id)
+
+    def put(self, request, product_id):
+        return self._update(request, product_id)
+
+    def _update(self, request, product_id):
+        item = (
+            CartItem.objects.filter(user=request.user, product_id=product_id)
+            .select_related("product", "product__store")
+            .first()
+        )
+        if item is None:
+            return Response(
+                {"detail": "La oferta no está en tu carrito."}, status=404
+            )
+
+        quantity = CartView.parse_quantity(request.data.get("quantity"))
+        if quantity is None:
+            return Response(
+                {"detail": "La cantidad debe ser un número entre 1 y 99."},
+                status=400,
+            )
+
+        item.quantity = quantity
+        item.save(update_fields=["quantity", "updated_at"])
+        return Response({"item": CartItemSerializer(item).data})
+
+    def delete(self, request, product_id):
+        deleted, _ = CartItem.objects.filter(
+            user=request.user, product_id=product_id
+        ).delete()
+        if not deleted:
+            return Response(
+                {"detail": "La oferta no está en tu carrito."}, status=404
+            )
         return Response({"deleted": True})

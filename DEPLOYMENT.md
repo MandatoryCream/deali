@@ -36,6 +36,11 @@ Redis es una caché, no el origen de verdad. Si no está disponible, la API cons
 
 3. `DJANGO_SECRET_KEY` se genera desde el blueprint. Mantén `DJANGO_DEBUG=False`.
 4. El comando de inicio aplica migraciones y levanta Gunicorn. Comprueba `https://<servicio>.onrender.com/api/health/`.
+
+El build de Render instala Node 22, compila la SPA para el portal de clientes en `api/static/customer/`, instala dependencias Python y ejecuta `collectstatic`. No versionas el build del cliente; Render lo genera en cada despliegue. `DEALI_FRONTEND_URL` es obligatoria fuera de desarrollo, debe usar HTTPS y apuntar al catálogo público completo (por ejemplo `https://mandatorycream.github.io/deali/`). Render fallará al iniciar si falta o apunta a localhost.
+
+El enlace “Mi cuenta” de Pages siempre consulta `/cuenta/` en Render: Django lleva a clientes anónimos al login y a quienes ya tienen sesión al catálogo autenticado. El portal usa la misma SPA y los mismos productos que Pages, con acciones de favoritos/carrito en sesión same-origin. El login cliente es distinto de `/manage/login/` e incluye abajo un acceso administrativo discreto.
+
 5. Genera un token temporal en tu propio equipo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`. En **Environment** de Render añade `DEALI_ADMIN_SETUP_TOKEN` con ese valor y guarda los cambios para desplegar.
 6. Abre `https://<servicio>.onrender.com/manage/setup/`. Ingresa el correo y la contraseña que tendrá el primer superusuario, y el token temporal. Al completar el formulario, iniciarás sesión en el panel automáticamente. El token no es la contraseña de la cuenta.
 7. Elimina `DEALI_ADMIN_SETUP_TOKEN` del Environment de Render y guarda los cambios. La base de datos también marca el bootstrap como completado y cierra la página de configuración permanentemente.
@@ -69,7 +74,7 @@ Render puede suspender servicios según el plan seleccionado. Para evitar interr
    - `VITE_RENDER_BASE_URL`: `https://<servicio>.onrender.com`.
    - Opcional: `VITE_BASE_PATH`, normalmente `/nombre-repositorio/` (por ejemplo, `/deali/`). No es una URL completa. Si la omites, el workflow calcula la ruta a partir del nombre del repositorio.
 
-   Usa variables de repositorio: el job que compila el frontend no está asociado al Environment `github-pages`, así que no recibe variables definidas solo dentro de ese Environment. Ese Environment sí se usa en el job de publicación y puede conservar su regla de protección. No dupliques las mismas `VITE_*` en ambos niveles.
+   `VITE_API_BASE_URL` y `VITE_RENDER_BASE_URL` son obligatorias, deben ser URLs HTTPS de Render y no pueden apuntar a localhost; el workflow falla antes de compilar si falta alguna. Usa variables de repositorio: el job que compila el frontend no está asociado al Environment `github-pages`, así que no recibe variables definidas solo dentro de ese Environment. Ese Environment sí se usa en el job de publicación y puede conservar su regla de protección. No dupliques las mismas `VITE_*` en ambos niveles.
 3. En la rama `main`, el workflow `pages.yml` instala dependencias bloqueadas por `package-lock.json`, compila TypeScript/Vite y despliega `frontend/dist`.
 4. Añade el origen base de Pages a `CORS_ALLOWED_ORIGINS` en Render, sin la ruta del repositorio. Vuelve a desplegar Render tras cambiar las variables.
 

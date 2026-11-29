@@ -1,0 +1,21 @@
+{% load static %}
+<!doctype html>
+<html lang="es-CL">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mi cuenta | Deali</title>
+    <link rel="stylesheet" href="{% static 'api/admin.css' %}">
+  </head>
+  <body class="login-page account-login-page">
+    <main class="login-card account-login-card">
+      <a class="brand login-brand" href="{{ frontend_url|default:'/' }}">
+        <span class="brand-mark" aria-hidden="true">D</span><span>Deali<small>Tu ahorro, en un solo lugar</small></span>
+      </a>
+      <span class="login-eyebrow">TU CUENTA</span>
+      <h1>Estamos preparando tu catálogo</h1>
+      <p class="muted">No encontramos la compilación del catálogo autenticado. Intenta nuevamente en unos minutos.</p>
+      <a class="button button-primary full-width" href="{{ frontend_url|default:'/' }}">Volver al catálogo público</a>
+    </main>
+  </body>
+</html>

@@ -27,3 +27,46 @@ export interface Category {
   label: string
   value: string
 }
+
+export interface AccountUser {
+  id: string
+  email: string
+  is_staff: boolean
+}
+
+export interface MeResponse {
+  user: AccountUser | null
+  public_site_url: string
+}
+
+export interface WishlistItem {
+  id: string
+  created_at: string
+  product: Offer
+}
+
+export interface WishlistResponse {
+  data: WishlistItem[]
+}
+
+export interface CartItem {
+  id: string
+  quantity: number
+  created_at: string
+  updated_at: string
+  subtotal: number
+  product: Offer
+}
+
+export interface CartResponse {
+  data: CartItem[]
+  count: number
+  items_count: number
+  subtotal: number
+  savings: number
+}
+
+export interface CartItemResponse {
+  created?: boolean
+  item: CartItem
+}

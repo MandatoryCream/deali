@@ -156,6 +156,35 @@ class Wishlist(models.Model):
         ]
 
 
+class CartItem(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="cart_items"
+    )
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="cart_items"
+    )
+    quantity = models.PositiveSmallIntegerField(default=1)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "cart_items"
+        ordering = ["-updated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "product"], name="uq_cart_user_product"
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__gte=1) & Q(quantity__lte=99),
+                name="ck_cart_quantity_range",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user.email} — {self.product.name} x{self.quantity}"
+
+
 class ScrapeLog(models.Model):
     class Status(models.TextChoices):
         RUNNING = "RUNNING", "En curso"
