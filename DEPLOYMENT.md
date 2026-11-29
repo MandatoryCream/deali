@@ -28,15 +28,36 @@ Redis es una caché, no el origen de verdad. Si no está disponible, la API cons
    - `CSRF_TRUSTED_ORIGINS`: origen HTTPS de Pages y, si usas un dominio propio, su origen HTTPS.
    - `DEALI_FRONTEND_URL`: URL completa del proyecto Pages, incluyendo `/nombre-repositorio/` si es un sitio de proyecto.
    - `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN`.
-   - `GITHUB_TOKEN`: token fine-grained del repositorio con permiso **Actions: Read and write**, para que el panel de Render pueda despachar el workflow.
-   - `GITHUB_REPOSITORY`: `propietario/repositorio`.
+   - `GITHUB_TOKEN`: Personal Access Token (fine-grained) para que el panel de Render pueda despachar el workflow. Sigue el paso a paso de abajo; no lo compartas ni lo agregues al repositorio.
+   - `GITHUB_REPOSITORY`: `MandatoryCream/deali` (propietario/repositorio, sin `.git`).
+   - `GITHUB_WORKFLOW_ID`: `scrape.yml` (valor predeterminado del blueprint).
+   - `GITHUB_REF`: `main` (valor predeterminado del blueprint).
    - `DEALI_ADMIN_SETUP_TOKEN`: token temporal aleatorio para crear al primer superusuario sin Shell.
+
 3. `DJANGO_SECRET_KEY` se genera desde el blueprint. Mantén `DJANGO_DEBUG=False`.
 4. El comando de inicio aplica migraciones y levanta Gunicorn. Comprueba `https://<servicio>.onrender.com/api/health/`.
 5. Genera un token temporal en tu propio equipo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`. En **Environment** de Render añade `DEALI_ADMIN_SETUP_TOKEN` con ese valor y guarda los cambios para desplegar.
 6. Abre `https://<servicio>.onrender.com/manage/setup/`. Ingresa el correo y la contraseña que tendrá el primer superusuario, y el token temporal. Al completar el formulario, iniciarás sesión en el panel automáticamente. El token no es la contraseña de la cuenta.
 7. Elimina `DEALI_ADMIN_SETUP_TOKEN` del Environment de Render y guarda los cambios. La base de datos también marca el bootstrap como completado y cierra la página de configuración permanentemente.
 8. Para incorporar colaboradores, cada uno debe crear primero una cuenta en `https://<servicio>.onrender.com/cuenta/registro/`. Luego el superusuario abre **Usuarios** en el panel y elige **Hacer admin**. Los colaboradores tendrán permisos staff para el panel, pero no podrán administrar roles; solo el superusuario puede hacerlo.
+
+### Token de GitHub para iniciar el scraping desde Render
+
+1. En GitHub, abre **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Ponle un nombre identificable, elige como **Resource owner** a `MandatoryCream` y limita **Repository access** a **Only select repositories → deali**.
+3. En **Repository permissions**, asigna **Actions: Read and write**. No concedas permisos de escritura adicionales. Si GitHub solicita aprobación de la organización para el token, espera a que se apruebe.
+4. Genera el token y cópialo una sola vez. No lo pegues en el código, en el chat ni en GitHub Actions; guárdalo solo en Render.
+5. En Render, abre el servicio `deali-api` → **Environment** y agrega:
+   - `GITHUB_TOKEN`: el valor del token recién generado.
+   - `GITHUB_REPOSITORY`: `MandatoryCream/deali`.
+   - Opcionalmente, confirma `GITHUB_WORKFLOW_ID=scrape.yml` y `GITHUB_REF=main`; el blueprint ya define esos valores por defecto.
+6. Guarda los cambios y espera que el nuevo deploy de Render termine correctamente.
+7. Entra al panel con una cuenta administradora y abre **Scraping** (`/manage/scrapes/`). Pulsa **Ejecutar ahora** una sola vez.
+8. Comprueba en GitHub → **Actions → Daily supermarket scraping** que se inició una ejecución `workflow_dispatch`.
+
+El aviso **“La ejecución manual requiere configurar GitHub Actions en Render”** aparece si `GITHUB_TOKEN` o `GITHUB_REPOSITORY` están vacíos en el proceso de Render. Si aparece otro error después de configurarlos, revisa el log de Render: un rechazo de GitHub suele indicar token inválido/sin permiso, repositorio incorrecto o que `scrape.yml` no está disponible en `main`.
+
+Para que el portal de cuenta vuelva al catálogo público y no a una dirección local, configura también `DEALI_FRONTEND_URL=https://mandatorycream.github.io/deali/` en el Environment de Render.
 
 Render puede suspender servicios según el plan seleccionado. Para evitar interrupciones nocturnas, usa un plan que mantenga activo el servicio.
 
