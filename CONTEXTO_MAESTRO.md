@@ -178,7 +178,6 @@ BienDeali/
 
 ---
 
-
 ## 9. Detalles Críticos a Tener en Cuenta
 
 1. **Incompatibilidad síncrona ORM vs Asyncio:** `scrapers/settings.py` ejecuta `django.setup()` al importarse y usa `AsyncioSelectorReactor`. Nunca debe activarse `DJANGO_ALLOW_ASYNC_UNSAFE`; toda interacción con modelos Django dentro de pipelines/spiders debe ir envuelta en `sync_to_async`.

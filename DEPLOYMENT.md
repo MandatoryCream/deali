@@ -102,3 +102,4 @@ El workflow termina con éxito cuando al menos una tienda registra `SUCCESS` y n
 ## 6. Archivo de configuración compartido del equipo
 
 Para desarrollo local, copia `.env.team.example` como `.env.team` y completa solo valores de desarrollo. El archivo está excluido de Git; compártelo únicamente por un canal privado y revoca/reemplaza cualquier credencial que se filtre. No uses el archivo para distribuir secretos de producción: Render y GitHub Actions tienen almacenes de secretos separados.
+
