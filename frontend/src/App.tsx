@@ -18,7 +18,7 @@ function App() {
   const [search, setSearch] = useState('')
   const [store, setStore] = useState<StoreFilter>('')
   const [category, setCategory] = useState('')
-  const [minimum, setMinimum] = useState(40)
+  const [minimum, setMinimum] = useState(25)
   const [sort, setSort] = useState<SortOption>('discount_desc')
   const [page, setPage] = useState(1)
   const [count, setCount] = useState(0)
@@ -127,7 +127,7 @@ function App() {
           <div className="hero-copy">
             <span className="eyebrow"><span className="eyebrow-dot" /> AHORRA TIEMPO, COMPRA MEJOR</span>
             <h1>Las ofertas reales,<br /><em>en un solo lugar.</em></h1>
-            <p>Comparamos descuentos de Jumbo y Líder para que encuentres lo que vale la pena.</p>
+            <p>Comparamos descuentos de Jumbo y Unimarc para que encuentres lo que vale la pena.</p>
             <a className="hero-button" href="#catalogo">Explorar ofertas <span aria-hidden="true">↓</span></a>
           </div>
           <div className="hero-visual" aria-hidden="true">
@@ -138,7 +138,7 @@ function App() {
               <span className="hero-card-tag">DESCUENTO REAL</span>
             </div>
             <span className="hero-float float-one">Jumbo</span>
-            <span className="hero-float float-two">Líder</span>
+            <span className="hero-float float-two">Unimarc</span>
           </div>
         </section>
 
@@ -173,8 +173,8 @@ function App() {
               <input
                 id="minimum-discount"
                 type="range"
-                min="40"
-                max="50"
+                min="25"
+                max="60"
                 step="1"
                 value={minimum}
                 onChange={(event) => updateFilter(setMinimum, Number(event.target.value))}
@@ -234,7 +234,7 @@ function App() {
           <span className="eyebrow">SIMPLE Y TRANSPARENTE</span>
           <h2>Encontrar una buena oferta<br />no debería ser complicado.</h2>
           <div className="how-grid">
-            <article><span>01</span><h3>Buscamos por ti</h3><p>Revisamos las ofertas públicas de Jumbo y Líder una vez al día.</p></article>
+            <article><span>01</span><h3>Buscamos por ti</h3><p>Revisamos las ofertas públicas de Jumbo y Unimarc una vez al día.</p></article>
             <article><span>02</span><h3>Filtramos lo real</h3><p>Mostramos promociones que superan el descuento mínimo seleccionado.</p></article>
             <article><span>03</span><h3>Tú decides</h3><p>Compara el ahorro y visita la ficha oficial del supermercado.</p></article>
           </div>

@@ -11,19 +11,20 @@ import httpx
 from django.core.management import CommandError, call_command
 from django.test import Client, TestCase, override_settings
 from rest_framework.test import APIClient
-from scrapy.exceptions import DropItem
+from scrapy.exceptions import CloseSpider, DropItem
 from scrapy.http import HtmlResponse
 from twisted.internet.defer import Deferred
 from twisted.python.failure import Failure
 
 from api.cache import cache_get
 from api.management.commands.check_scrape_window import is_scrape_window
+from api.forms import SiteSettingForm
 from api.models import Product, ScrapeLog, SiteSetting, Store, User, Wishlist
 from scrapers.normalization import canonical_product_url, offer_is_valid, parse_clp
 from scrapers.pipelines import DjangoPersistencePipeline
 from scrapers.spiders.base import extract_jsonld_products
 from scrapers.spiders.jumbo import JumboSpider
-from scrapers.spiders.unimarc import UnimarcSpider
+from scrapers.spiders.unimarc import UnimarcSpider, extract_vtex_products
 
 
 class DealiDomainTests(TestCase):
@@ -47,6 +48,18 @@ class DealiDomainTests(TestCase):
         self.assertTrue(offer_is_valid("10.000", "6.000", 40))
         self.assertFalse(offer_is_valid("10.000", "6.100", 40))
         self.assertIsNone(parse_clp("sin precio"))
+
+    def test_site_setting_form_accepts_only_thresholds_between_25_and_60(self):
+        for value in (25, 60):
+            with self.subTest(value=value):
+                self.assertTrue(
+                    SiteSettingForm(data={"minimum_discount": value}).is_valid()
+                )
+        for value in (24, 61):
+            with self.subTest(value=value):
+                self.assertFalse(
+                    SiteSettingForm(data={"minimum_discount": value}).is_valid()
+                )
 
     def test_scrape_window_is_three_am_in_chile_in_both_dst_seasons(self):
         chile_summer_utc = datetime(2026, 1, 15, 6, tzinfo=ZoneInfo("UTC"))
@@ -231,7 +244,7 @@ class DealiDomainTests(TestCase):
                 store=Store.objects.get(slug="unimarc"),
                 status=ScrapeLog.Status.FAILED,
                 blocked=True,
-                error_trace="Bloqueo detectado: HTTP 403.",
+                error_trace="Bloqueo detectado: HTTP 429.",
             )
             for deferred in deferreds:
                 deferred.callback(None)
@@ -381,6 +394,143 @@ class DealiDomainTests(TestCase):
         self.assertEqual(items[0]["offer_price"], 5000)
         self.assertEqual(items[0]["product_url"], "https://www.jumbo.cl/p/arroz")
 
+    def test_unimarc_vtex_parser_reads_server_rendered_products(self):
+        html = """
+        <script id="__NEXT_DATA__" type="application/json">
+        {
+          "props": {
+            "pageProps": {
+              "products": [{
+                "name": "Panchitos Pancho Villa BBQ chipotle 100 g",
+                "sku": "92143",
+                "slug": "/panchito-bbq-chipotle-pancho-villa-100gr/p",
+                "priceDetail": {
+                  "listPrice": "$1.890",
+                  "discountPrice": "$1.000",
+                  "discountPercentage": 47
+                },
+                "images": ["https://unimarc.vtexassets.com/arquivos/product.jpg"],
+                "categories": ["/Despensa/Cóctel y snacks/"],
+                "categorySlug": "despensa/coctel-y-snacks/snack"
+              }]
+            }
+          }
+        }
+        </script>
+        """
+        response = HtmlResponse(
+            url=UnimarcSpider.listing_url,
+            body=html.encode(),
+            encoding="utf-8",
+        )
+
+        products = list(extract_vtex_products(response))
+
+        self.assertEqual(len(products), 1)
+        self.assertEqual(products[0]["normal_price"], 1890)
+        self.assertEqual(products[0]["offer_price"], 1000)
+        self.assertEqual(
+            products[0]["product_url"],
+            "https://www.unimarc.cl/product/panchito-bbq-chipotle-pancho-villa-100gr",
+        )
+        self.assertEqual(
+            products[0]["image_url"],
+            "https://unimarc.vtexassets.com/arquivos/product.jpg",
+        )
+
+    def test_unimarc_spider_uses_vtex_data_to_paginate_and_deduplicates(self):
+        html = """
+        <script type="application/ld+json">
+        {
+          "@type": "Product",
+          "name": "Arroz",
+          "url": "/product/arroz",
+          "offers": {
+            "@type": "Offer",
+            "price": "1000",
+            "priceSpecification": {
+              "priceType": "ListPrice",
+              "price": "2000"
+            }
+          }
+        }
+        </script>
+        <script id="__NEXT_DATA__" type="application/json">
+        {
+          "props": {
+            "pageProps": {
+              "products": [{
+                "name": "Arroz",
+                "slug": "/arroz/p",
+                "priceDetail": {"listPrice": "$2.000", "discountPrice": "$1.000"},
+                "images": [],
+                "categories": ["/Despensa/"]
+              }]
+            }
+          }
+        }
+        </script>
+        """
+        spider = UnimarcSpider()
+        request = HtmlResponse(
+            url=spider.listing_url,
+            body=html.encode(),
+            encoding="utf-8",
+        ).request
+        response = HtmlResponse(
+            url=spider.listing_url,
+            body=html.encode(),
+            encoding="utf-8",
+            request=request,
+        )
+
+        output = list(spider.parse(response))
+        items = [item for item in output if hasattr(item, "fields")]
+        requests = [item for item in output if hasattr(item, "url")]
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["product_url"], "https://www.unimarc.cl/product/arroz")
+        self.assertEqual(len(requests), 1)
+        self.assertIn("page=2", requests[0].url)
+
+    def test_spider_respects_max_products_for_vtex_listing_data(self):
+        html = """
+        <script id="__NEXT_DATA__" type="application/json">
+        {
+          "props": {
+            "pageProps": {
+              "products": [
+                {
+                  "name": "Arroz",
+                  "slug": "/arroz/p",
+                  "priceDetail": {"listPrice": "$2.000", "discountPrice": "$1.000"},
+                  "images": [],
+                  "categories": ["/Despensa/"]
+                },
+                {
+                  "name": "Fideos",
+                  "slug": "/fideos/p",
+                  "priceDetail": {"listPrice": "$2.000", "discountPrice": "$1.000"},
+                  "images": [],
+                  "categories": ["/Despensa/"]
+                }
+              ]
+            }
+          }
+        }
+        </script>
+        """
+        spider = UnimarcSpider()
+        spider.max_products = 1
+        response = HtmlResponse(
+            url=spider.listing_url,
+            body=html.encode(),
+            encoding="utf-8",
+        )
+
+        output = list(spider.parse(response))
+
+        self.assertEqual(len([item for item in output if hasattr(item, "fields")]), 1)
     def test_spider_marks_http_challenge_as_blocked(self):
         spider = JumboSpider()
         response = HtmlResponse(
@@ -399,6 +549,35 @@ class DealiDomainTests(TestCase):
         )
 
         self.assertTrue(spider._blocking_reason(response))
+
+    def test_spider_ignores_challenge_marker_inside_script(self):
+        spider = UnimarcSpider()
+        response = HtmlResponse(
+            url="https://www.unimarc.cl/category/despensa",
+            body=(
+                b"<html><head><title>Despensa | Unimarc</title></head>"
+                b"<body><script src='https://example.test/recaptcha.js'></script>"
+                b"<p>Ofertas disponibles</p></body></html>"
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertFalse(spider._blocking_reason(response))
+
+    def test_spider_does_not_classify_plain_403_access_denied_as_antibot(self):
+        spider = UnimarcSpider()
+        response = HtmlResponse(
+            url="https://www.unimarc.cl/",
+            status=403,
+            body=b"<html><title>Access Denied</title></html>",
+            encoding="utf-8",
+        )
+
+        self.assertFalse(spider._blocking_reason(response))
+        with self.assertRaises(CloseSpider):
+            list(spider.parse(response))
+        self.assertFalse(spider.blocked)
+        self.assertIn("HTTP 403", spider.errors[0])
 
     def test_spider_request_failure_records_diagnostic_message(self):
         spider = JumboSpider()
@@ -476,9 +655,32 @@ class DealiApiTests(TestCase):
         self.assertEqual(
             self.client.get("/api/offers/", {"store": "other"}).status_code, 400
         )
-        self.assertEqual(
-            self.client.get("/api/offers/", {"min_discount": 90}).status_code, 400
-        )
+        for minimum in (24, 61):
+            with self.subTest(minimum=minimum):
+                self.assertEqual(
+                    self.client.get(
+                        "/api/offers/",
+                        {"min_discount": minimum},
+                    ).status_code,
+                    400,
+                )
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    def test_catalog_accepts_threshold_range_endpoints(self):
+        for minimum in (25, 60):
+            with self.subTest(minimum=minimum):
+                response = self.client.get(
+                    "/api/offers/",
+                    {"min_discount": minimum},
+                )
+                self.assertEqual(response.status_code, 200)
+
+    @override_settings(UPSTASH_REDIS_REST_URL="", UPSTASH_REDIS_REST_TOKEN="")
+    def test_catalog_defaults_to_25_percent_minimum_discount(self):
+        response = self.client.get("/api/offers/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["minimum_discount"], 25)
 
     def test_wishlist_is_private_to_authenticated_owner(self):
         owner = User.objects.create_user("owner@example.com", "Long-Password-942!")

@@ -12,10 +12,9 @@ from scrapers.items import RawOffer
 from scrapers.normalization import canonical_product_url, parse_clp
 
 logger = logging.getLogger(__name__)
-BLOCKED_STATUS_CODES = {403, 429}
+BLOCKED_STATUS_CODES = {429}
 BLOCKED_MARKERS = (
     "verify you are human",
-    "access denied",
     "captcha",
     "unusual traffic",
     "robot check",
@@ -129,13 +128,14 @@ class BaseStoreSpider(scrapy.Spider):
         )
 
     def parse(self, response):
-        block_reason = self._blocking_reason(response)
-        if block_reason:
-            self._mark_blocked(block_reason)
-            raise CloseSpider("store blocked the crawler")
+        self._check_response(response)
 
         emitted = 0
-        for data in extract_jsonld_products(response, self.store_slug):
+        for data in self.extract_products(response):
+            if data["product_url"] in self.seen_urls:
+                continue
+            if len(self.seen_urls) >= self.max_products:
+                break
             self.seen_urls.add(data["product_url"])
             yield self._item(data)
             emitted += 1
@@ -174,12 +174,12 @@ class BaseStoreSpider(scrapy.Spider):
             )
 
     def parse_product(self, response):
-        block_reason = self._blocking_reason(response)
-        if block_reason:
-            self._mark_blocked(block_reason)
-            raise CloseSpider("store blocked the crawler")
-        for data in extract_jsonld_products(response, self.store_slug):
-            if data["product_url"] in self.seen_urls:
+        self._check_response(response)
+        for data in self.extract_products(response):
+            if (
+                data["product_url"] in self.seen_urls
+                or len(self.seen_urls) >= self.max_products
+            ):
                 continue
             self.seen_urls.add(data["product_url"])
             yield self._item(data)
@@ -187,8 +187,13 @@ class BaseStoreSpider(scrapy.Spider):
     def request_failed(self, failure):
         response = getattr(failure.value, "response", None)
         status_code = getattr(response, "status", None)
-        if status_code in BLOCKED_STATUS_CODES:
-            self._mark_blocked(f"HTTP {status_code}")
+        if response is not None:
+            block_reason = self._blocking_reason(response)
+            if block_reason:
+                self._mark_blocked(block_reason)
+                return
+        if status_code == 403:
+            self._record_access_denied()
             return
         error_type = type(failure.value).__name__
         error_message = " ".join(failure.getErrorMessage().split())
@@ -204,10 +209,32 @@ class BaseStoreSpider(scrapy.Spider):
     def _blocking_reason(self, response):
         if response.status in BLOCKED_STATUS_CODES:
             return f"HTTP {response.status}"
-        body = response.text[:20000].casefold()
-        if any(marker in body for marker in BLOCKED_MARKERS):
+        challenge_text = " ".join(
+            response.xpath(
+                "//title//text() | "
+                "//body//text()[not(ancestor::script or ancestor::style)]"
+            ).getall()
+        )[:20000].casefold()
+        if any(marker in challenge_text for marker in BLOCKED_MARKERS):
             return "desafío o página de bloqueo detectada"
         return ""
+
+    def _check_response(self, response):
+        block_reason = self._blocking_reason(response)
+        if block_reason:
+            self._mark_blocked(block_reason)
+            raise CloseSpider("store blocked the crawler")
+        if response.status == 403:
+            self._record_access_denied()
+            raise CloseSpider("store denied the request")
+
+    def _record_access_denied(self):
+        message = "Solicitud denegada por el servidor (HTTP 403)."
+        self.errors.append(message)
+        logger.warning("Spider request denied; store=%s status=403", self.store_slug)
+
+    def extract_products(self, response):
+        return extract_jsonld_products(response, self.store_slug)
 
     def _mark_blocked(self, reason):
         self.blocked = True
@@ -216,7 +243,10 @@ class BaseStoreSpider(scrapy.Spider):
 
     def _looks_like_product(self, url):
         path = urlparse(url).path.casefold()
-        return any(marker in path for marker in ("/p/", "/ip/", "/producto/"))
+        return any(
+            marker in path
+            for marker in ("/p/", "/ip/", "/product/", "/producto/")
+        )
 
     def _next_page_url(self, response, page_num, emitted):
         next_href = response.css('link[rel="next"]::attr(href), a[rel="next"]::attr(href)').get()

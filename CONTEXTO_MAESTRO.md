@@ -38,8 +38,8 @@ flowchart LR
 ### Flujo de recolección y persistencia
 1. `scrape.yml` se dispara por cron (`0 6 * * *` y `0 7 * * *` UTC) o manualmente (`workflow_dispatch`).
 2. En ejecuciones programadas, un paso previo en Python estándar verifica si la hora actual en `America/Santiago` es las `03:00` (compensando horario de verano/invierno).
-3. `python manage.py run_scrapers --stores jumbo,lider` inicializa `CrawlerProcess` con `AsyncioSelectorReactor` y ejecuta `JumboSpider` y `LiderSpider`.
-4. `BaseStoreSpider` navega usando `scrapy-playwright` (Chromium headless), detecta páginas de bloqueo, y extrae productos desde bloques `application/ld+json` (`Product`, `@graph`, `itemListElement`, `item`) con fallback a selectores DOM (`[data-testid*="product"]`, `.product-card`, `article`).
+3. `python manage.py run_scrapers --stores jumbo,unimarc` inicializa `CrawlerProcess` con `AsyncioSelectorReactor` y ejecuta `JumboSpider` y `UnimarcSpider`.
+4. `BaseStoreSpider` navega usando `scrapy-playwright` (Chromium headless) y extrae JSON-LD. `UnimarcSpider` usa los headers propios del navegador Playwright y además interpreta los productos VTEX incluidos en `#__NEXT_DATA__`, con paginación por `page`.
 5. `DjangoPersistencePipeline` valida/normaliza precios CLP y URLs, filtra ofertas bajo el umbral (`SiteSetting.minimum_discount`), persiste en `products` (`update_or_create`), escribe el archivo consolidado `.scrape-output/offers-YYYYMMDD-HHMMSS.jsonl`, registra la bitácora en `scrape_logs` e invalida la caché de Upstash Redis.
 
 ---
@@ -75,7 +75,7 @@ BienDeali/
 │   ├── management/commands/
 │   │   ├── check_scrape_window.py  # Verifica ventana horaria America/Santiago
 │   │   ├── run_scrapers.py         # Ejecuta spiders vía CrawlerProcess y valida ScrapeLog
-│   │   └── seed_deali.py           # Inicializa tiendas base (jumbo, lider) y SiteSetting
+│   │   └── seed_deali.py           # Inicializa tiendas base (jumbo, unimarc) y SiteSetting
 │   ├── migrations/                 # Migraciones de esquema Django
 │   ├── static/api/admin.css        # Estilos del portal SSR
 │   ├── templates/api/              # Plantillas HTML (dashboard, scrapes, offers, users, login, etc.)
@@ -86,7 +86,7 @@ BienDeali/
 │   ├── models.py                   # User, Store, Product, Wishlist, ScrapeLog, SiteSetting
 │   ├── serializers.py              # Serializadores DRF
 │   ├── services.py                 # Lógica auxiliar (disparo de workflow GitHub, etc.)
-│   ├── tests.py                    # Suite de pruebas Django + Scrapy (28 tests)
+│   ├── tests.py                    # Suite de pruebas Django + Scrapy
 │   ├── urls.py                     # Rutas API REST (/api/...)
 │   ├── web_urls.py                 # Rutas SSR (/cuenta/... y /manage/...)
 │   └── web_views.py                # Vistas SSR del portal privado y administración
@@ -100,9 +100,9 @@ BienDeali/
 │   └── vite.config.ts              # Proxy /api en desarrollo local
 ├── scrapers/                       # Subsistema Scrapy + Playwright
 │   ├── spiders/
-│   │   ├── base.py                 # BaseStoreSpider: Playwright, detección de bloqueo, JSON-LD/DOM
+│   │   ├── base.py                 # BaseStoreSpider: Playwright, detección de bloqueo y JSON-LD
 │   │   ├── jumbo.py                # JumboSpider (https://www.jumbo.cl/jumbo-ofertas)
-│   │   └── lider.py                # LiderSpider (https://www.lider.cl/)
+│   │   └── unimarc.py              # UnimarcSpider (Playwright + datos de catálogo VTEX)
 │   ├── items.py                    # Item RawOffer
 │   ├── normalization.py            # parse_clp, canonical_product_url, normalize_category, offer_is_valid
 │   ├── pipelines.py                # DjangoPersistencePipeline (ORM async-safe + JSONL + ScrapeLog)
@@ -124,11 +124,11 @@ BienDeali/
 | Tabla (`db_table`) | Modelo | Campos clave y restricciones |
 | :--- | :--- | :--- |
 | `users` | `User` | PK `UUID`, `email` único (`USERNAME_FIELD`), `is_staff`, `is_active`, `created_at`. |
-| `stores` | `Store` | `slug` único (`jumbo`, `lider`), `name`, `base_url`, `is_active`. |
+| `stores` | `Store` | `slug` único (`jumbo`, `unimarc`), `name`, `base_url`, `is_active`. |
 | `products` | `Product` | PK `UUID`, FK `store` (`PROTECT`), `name`, `normal_price` (`> 0`), `offer_price` (`< normal_price`), `product_url`, `image_url`, `category`, `last_updated`, `is_active`. Restricción única `(store, product_url)`. Índices `(store, category)` y `(is_active, -last_updated)`. |
 | `wishlist` | `Wishlist` | PK `UUID`, FK `user`, FK `product` (`CASCADE`), único `(user, product)`. |
 | `scrape_logs` | `ScrapeLog` | FK `store`, `execution_date`, `duration_seconds`, `items_found`, `items_saved`, `status` (`RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED`), `blocked` (bool), `error_trace` (máx 3000 chars). |
-| `site_settings` | `SiteSetting` | Singleton (`id=1`), `minimum_discount` (porcentaje mínimo para aceptar ofertas), `admin_bootstrap_complete`. |
+| `site_settings` | `SiteSetting` | Singleton (`id=1`), `minimum_discount` (porcentaje mínimo para aceptar ofertas, predeterminado 25 y rango 25–60), `admin_bootstrap_complete`. |
 
 ---
 
@@ -154,9 +154,9 @@ BienDeali/
   - `DOWNLOAD_DELAY = 3.0`, `DOWNLOAD_DELAY_JITTER = 0.5`, `AUTOTHROTTLE_ENABLED = True`
   - `DEALI_SCRAPE_MAX_PRODUCTS` (default `400` por spider)
 - **Detección de bloqueos (`scrapers/spiders/base.py`):**
-  - Códigos HTTP `403` y `429`.
-  - Marcadores en `<title>` / `<body>`: `"verify you are human"`, `"access denied"`, `"captcha"`, `"unusual traffic"`, `"robot check"`, `"robot or human"`.
-  - Al detectar bloqueo: marca `self.blocked = True`, registra el motivo en `self.errors` y detiene el spider con `CloseSpider`.
+  - HTTP `429` y marcadores explícitos de desafío en `<title>` / `<body>`: `"verify you are human"`, `"captcha"`, `"unusual traffic"`, `"robot check"`, `"robot or human"`.
+  - Un HTTP `403` genérico se registra como solicitud denegada, no como prueba de desafío anti-bot. Un desafío reconocido marca `self.blocked = True` y detiene el spider con `CloseSpider`.
+- **Unimarc/VTEX:** el catálogo público responde al navegador headless; el spider lee los productos renderizados por servidor desde `#__NEXT_DATA__` (`slug`, `priceDetail`, imágenes y categorías). El endpoint directo comprobado desde consola respondió `403`, por lo que no se depende de esa ruta. La consulta de Chromium a `robots.txt` devolvió `404`; `ROBOTSTXT_OBEY` permanece activado.
 - **Persistencia (`scrapers/pipelines.py`):**
   - Usa `sync_to_async(..., thread_sensitive=True)` para no violar `SynchronousOnlyOperation` de Django dentro del reactor asyncio.
   - Descarta ítems con URL fuera de los hosts permitidos o descuento inferior a `SiteSetting.minimum_discount` (`DropItem`).
@@ -175,8 +175,8 @@ BienDeali/
 
 1. **Incompatibilidad síncrona ORM vs Asyncio:** `scrapers/settings.py` ejecuta `django.setup()` al importarse y usa `AsyncioSelectorReactor`. Nunca debe activarse `DJANGO_ALLOW_ASYNC_UNSAFE`; toda interacción con modelos Django dentro de pipelines/spiders debe ir envuelta en `sync_to_async`.
 2. **Aislamiento de pruebas locales:** Si `.env` / `.env.team` o el entorno tiene `DATABASE_URL` apuntando a Supabase sin red (o en sandbox), `python manage.py test` fallará intentando conectar al pooler de Supabase. Para pruebas locales aisladas se debe forzar SQLite (`DATABASE_URL=sqlite:///test_isolated.sqlite3`) y limpiar `UPSTASH_REDIS_REST_URL=""` para evitar timeouts de red.
-3. **Respeto a `ROBOTSTXT_OBEY = True`:** Los spiders obedecen `robots.txt` por configuración explícita.
-4. **Contrato estricto de `run_scrapers`:** Actualmente exige `ScrapeLog.Status.SUCCESS` para **todas** las tiendas solicitadas en `--stores`; si una falla o queda bloqueada, lanza `CommandError` y hace fallar el job completo en GitHub Actions.
+3. **Respeto a `ROBOTSTXT_OBEY = True`:** Los spiders obedecen `robots.txt` por configuración explícita. Chromium verificó que Unimarc devuelve `404` para ese recurso; se mantienen los límites de frecuencia del scraper.
+4. **Contrato de `run_scrapers`:** Por defecto permite que la corrida termine si una tienda exitosa coincide con otra que reportó bloqueo; `--strict` exige `SUCCESS` en todas las tiendas solicitadas.
 
 ---
 
@@ -186,9 +186,8 @@ BienDeali/
 | :--- | :--- | :--- | :--- |
 | **Alta** | Git / Despliegue | Los arreglos de `plan.md` (pipeline async-safe, `run_scrapers`, `include-hidden-files`, JSON-LD) siguen solo en el árbol local sin commit ni push a `main`. | [plan.md](plan.md), [.github/workflows/scrape.yml](.github/workflows/scrape.yml) |
 | **Alta** | Tests Unitarios | Los tests `test_pipeline_*` (`test_pipeline_close_is_safe_after_open_fails`, `test_pipeline_upserts_valid_offers_and_records_a_run`, `test_pipeline_discards_under_threshold_items`) **se quedan colgados (deadlock)** localmente bajo `TestCase` al invocar `async_to_sync(manager.open_spider_async)()` con Scrapy `2.20.0` + `sync_to_async(thread_sensitive=True)`. | [api/tests.py](api/tests.py), [scrapers/pipelines.py](scrapers/pipelines.py) |
-| **Alta** | Operación `lider.cl` | `lider.cl` responde con página antibot (*"Robot or human?"*). El spider lo detecta y registra `blocked=True`, pero `run_scrapers` aborta con `CommandError` e impide que una corrida combinada `jumbo,lider` termine en éxito, afectando el flujo automático si se ejecuta en conjunto. | [scrapers/spiders/lider.py](scrapers/spiders/lider.py), [scrapers/spiders/base.py](scrapers/spiders/base.py), [api/management/commands/run_scrapers.py](api/management/commands/run_scrapers.py) |
+| **Media** | Extracción Unimarc en Actions | Chromium local recibió HTTP 200 y pudo leer los datos VTEX de `#__NEXT_DATA__`; queda validar el mismo resultado en el runner de GitHub Actions. El endpoint directo desde consola devolvió HTTP 403 y no se usa como vía de extracción. | [scrapers/spiders/unimarc.py](scrapers/spiders/unimarc.py), [.github/workflows/scrape.yml](.github/workflows/scrape.yml) |
 | **Media** | Extracción real Jumbo | Falta verificar en producción (tras subir los cambios) si `JumboSpider` extrae ofertas reales suficientes desde `https://www.jumbo.cl/jumbo-ofertas` o si la estructura actual del sitio requiere selectores adicionales más allá de JSON-LD y los fallbacks genéricos. | [scrapers/spiders/jumbo.py](scrapers/spiders/jumbo.py), [scrapers/spiders/base.py](scrapers/spiders/base.py) |
-| **Media** | Arquitectura de ejecución | `run_scrapers` ejecuta todos los spiders en un mismo `CrawlerProcess`; no hay política diferenciada entre fallo técnico (`FAILED`) y bloqueo externo (`blocked=True`) para permitir corridas parciales útiles. | [api/management/commands/run_scrapers.py](api/management/commands/run_scrapers.py) |
 
 ---
 
@@ -197,4 +196,5 @@ BienDeali/
 | Fecha | Autor / Agente | Resumen del cambio |
 | :--- | :--- | :--- |
 | `2026-11-28` | Antigravity | Creación inicial del Dossier / Contexto Maestro tras auditoría del código fuente, diffs locales de `plan.md` y ejecución de pruebas aisladas. |
-| `2026-11-28` | Antigravity | Reemplazo de `Líder` por `Unimarc` (migración `0003_replace_lider_with_unimarc`), filtro exclusivo de categorías alimenticias (`FOOD_CATEGORIES`), resiliencia de `run_scrapers` ante bloqueos parciales y corrección de `test_pipeline_*`. |
+| `2026-11-28` | Antigravity | Actualización del catálogo, filtros de categorías alimenticias (`FOOD_CATEGORIES`), resiliencia de `run_scrapers` ante bloqueos parciales y corrección de `test_pipeline_*`. |
+| `2026-11-29` | Copilot | Umbral configurable 25–60% con valor predeterminado 25%; extracción Unimarc desde datos VTEX renderizados por Playwright y precisión en la clasificación de HTTP 403. |

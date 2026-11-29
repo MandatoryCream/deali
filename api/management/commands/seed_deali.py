@@ -12,7 +12,6 @@ class Command(BaseCommand):
             ("jumbo", "Jumbo"),
             ("unimarc", "Unimarc"),
         )
-        Store.objects.filter(slug="lider").update(is_active=False)
         for slug, name in stores:
             Store.objects.update_or_create(
                 slug=slug,

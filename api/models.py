@@ -203,7 +203,7 @@ class ScrapeLog(models.Model):
 
 class SiteSetting(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
-    minimum_discount = models.PositiveSmallIntegerField(default=40)
+    minimum_discount = models.PositiveSmallIntegerField(default=25)
     admin_bootstrap_complete = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -211,8 +211,8 @@ class SiteSetting(models.Model):
         db_table = "site_settings"
         constraints = [
             models.CheckConstraint(
-                condition=Q(minimum_discount__gte=40)
-                & Q(minimum_discount__lte=50),
+                condition=Q(minimum_discount__gte=25)
+                & Q(minimum_discount__lte=60),
                 name="ck_minimum_discount_range",
             )
         ]

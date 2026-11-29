@@ -54,8 +54,8 @@ class OfferListView(APIView):
             minimum = Decimal(str(params.get("min_discount", SiteSetting.get_solo().minimum_discount)))
         except (InvalidOperation, ValueError):
             return Response({"detail": "El descuento mínimo debe ser numérico."}, status=400)
-        if minimum < 40 or minimum > 50:
-            return Response({"detail": "El descuento mínimo debe estar entre 40 y 50."}, status=400)
+        if minimum < 25 or minimum > 60:
+            return Response({"detail": "El descuento mínimo debe estar entre 25 y 60."}, status=400)
 
         sort_by = (params.get("sort") or "discount_desc").strip()
         if sort_by not in SORT_OPTIONS:

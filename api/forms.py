@@ -88,12 +88,12 @@ class SiteSettingForm(forms.ModelForm):
         fields = ["minimum_discount"]
         widgets = {
             "minimum_discount": forms.NumberInput(
-                attrs={"min": 40, "max": 50, "step": 1}
+                attrs={"min": 25, "max": 60, "step": 1}
             )
         }
 
     def clean_minimum_discount(self):
         value = self.cleaned_data["minimum_discount"]
-        if not 40 <= value <= 50:
-            raise forms.ValidationError("El umbral debe estar entre 40 % y 50 %.")
+        if not 25 <= value <= 60:
+            raise forms.ValidationError("El umbral debe estar entre 25 % y 60 %.")
         return value
