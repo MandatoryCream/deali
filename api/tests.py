@@ -406,6 +406,41 @@ class DealiDomainTests(TestCase):
 
         self.assertIn("Browser launch failed", spider.errors[0])
 
+    def test_spider_follows_pagination_up_to_max_pages(self):
+        spider = JumboSpider()
+        spider.max_pages = 3
+        html = """
+        <script type="application/ld+json">
+        {
+          "@type": "Product",
+          "name": "Arroz",
+          "url": "/p/arroz",
+          "offers": {"@type": "Offer", "price": "5000", "priceSpecification": {"priceType": "ListPrice", "price": "10000"}}
+        }
+        </script>
+        """
+        resp_p1 = HtmlResponse(
+            url="https://www.jumbo.cl/despensa",
+            body=html.encode(),
+            encoding="utf-8",
+            request=None,
+        )
+        outputs_p1 = list(spider.parse(resp_p1))
+        next_reqs_p1 = [r for r in outputs_p1 if hasattr(r, "url") and "page=2" in r.url]
+        self.assertEqual(len(next_reqs_p1), 1)
+        self.assertEqual(next_reqs_p1[0].meta["page_num"], 2)
+
+        resp_p3 = HtmlResponse(
+            url="https://www.jumbo.cl/despensa?page=3",
+            body=html.encode(),
+            encoding="utf-8",
+            request=next_reqs_p1[0],
+        )
+        resp_p3.meta["page_num"] = 3
+        outputs_p3 = list(spider.parse(resp_p3))
+        next_reqs_p3 = [r for r in outputs_p3 if hasattr(r, "url") and "page=4" in r.url]
+        self.assertEqual(len(next_reqs_p3), 0)
+
 
 class DealiApiTests(TestCase):
     def setUp(self):

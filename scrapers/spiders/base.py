@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import scrapy
 from scrapy.exceptions import CloseSpider
@@ -112,16 +112,19 @@ class BaseStoreSpider(scrapy.Spider):
         super().__init__(*args, **kwargs)
         self.seen_urls = set()
         self.scheduled_urls = set()
+        self.visited_pages = set()
         self.errors = []
         self.blocked = False
         self.max_products = int(os.getenv("DEALI_SCRAPE_MAX_PRODUCTS", "400"))
+        self.max_pages = max(1, int(os.getenv("DEALI_SCRAPE_MAX_PAGES", "3")))
 
     async def start(self):
+        self.visited_pages.add(self.listing_url)
         yield scrapy.Request(
             self.listing_url,
             callback=self.parse,
             errback=self.request_failed,
-            meta={"playwright": True},
+            meta={"playwright": True, "page_num": 1},
             dont_filter=True,
         )
 
@@ -138,6 +141,19 @@ class BaseStoreSpider(scrapy.Spider):
             emitted += 1
         if len(self.seen_urls) >= self.max_products:
             return
+
+        page_num = response.request.meta.get("page_num", 1) if response.request else 1
+        if page_num < self.max_pages:
+            next_url = self._next_page_url(response, page_num, emitted)
+            if next_url and next_url not in self.visited_pages:
+                self.visited_pages.add(next_url)
+                yield scrapy.Request(
+                    next_url,
+                    callback=self.parse,
+                    errback=self.request_failed,
+                    meta={"playwright": True, "page_num": page_num + 1},
+                    dont_filter=True,
+                )
 
         for href in response.css("a::attr(href)").getall():
             product_url = canonical_product_url(response.urljoin(href), self.store_slug)
@@ -201,6 +217,17 @@ class BaseStoreSpider(scrapy.Spider):
     def _looks_like_product(self, url):
         path = urlparse(url).path.casefold()
         return any(marker in path for marker in ("/p/", "/ip/", "/producto/"))
+
+    def _next_page_url(self, response, page_num, emitted):
+        next_href = response.css('link[rel="next"]::attr(href), a[rel="next"]::attr(href)').get()
+        if next_href:
+            return response.urljoin(next_href)
+        if emitted <= 0:
+            return None
+        parsed = urlparse(response.url)
+        query = parse_qs(parsed.query)
+        query["page"] = [str(page_num + 1)]
+        return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
 
     def _item(self, data):
         return RawOffer(
