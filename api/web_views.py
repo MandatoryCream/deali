@@ -119,7 +119,7 @@ def account_register(request):
     return render(request, "api/account_register.html", {"form": form})
 
 
-@login_required
+@login_required(login_url="account-login")
 def account_home(request):
     if request.user.is_staff:
         return redirect("manage-dashboard")
@@ -131,7 +131,7 @@ def account_home(request):
     return render(request, "api/account.html", {"favorites": favorites})
 
 
-@login_required
+@login_required(login_url="account-login")
 @require_POST
 def account_favorite(request, product_id):
     product = get_object_or_404(Product, id=product_id, is_active=True)

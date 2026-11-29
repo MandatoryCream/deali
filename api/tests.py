@@ -208,6 +208,16 @@ class DealiApiTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertFalse(User.objects.get(email="new@example.com").is_staff)
 
+    def test_anonymous_account_redirects_to_existing_login_page(self):
+        response = self.client.get("/cuenta/")
+
+        self.assertRedirects(response, "/cuenta/login/?next=/cuenta/")
+
+    def test_anonymous_manager_redirects_to_staff_login_page(self):
+        response = self.client.get("/manage/")
+
+        self.assertRedirects(response, "/manage/login/?next=/manage/")
+
     def test_non_staff_cannot_open_admin_dashboard(self):
         user = User.objects.create_user("user@example.com", "Long-Password-942!")
         browser = Client()
